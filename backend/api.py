@@ -18,6 +18,12 @@ def _ctx():
     return current_app.extensions["cli_scheduler"]
 
 
+def _json_object():
+    """The request's JSON object, or {} if the body is missing or something else."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
 # --- Jobs ---
 
 @bp.route("/jobs", methods=["GET"])
@@ -53,8 +59,8 @@ def list_jobs():
             total_pages: {type: integer}
     """
     ctx = _ctx()
-    page = request.args.get("page", 1, type=int)
-    per_page = request.args.get("per_page", 20, type=int)
+    page = max(1, request.args.get("page", 1, type=int))
+    per_page = max(1, request.args.get("per_page", 20, type=int))
     status_filter = request.args.get("status")
 
     matching = job_list.list_jobs(ctx.storage, status_filter)
@@ -105,12 +111,14 @@ def submit_jobs():
         schema: {$ref: '#/definitions/Error'}
     """
     ctx = _ctx()
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     preset_name = data.get("preset")
-    urls = data.get("urls", [])
+    urls = data.get("urls") or []
 
     if not preset_name:
         return jsonify({"error": "Missing 'preset' field"}), 400
+    if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
+        return jsonify({"error": "'urls' must be a list of strings"}), 400
 
     cfg = ctx.load_config()
     matched = next((p for p in cfg["presets"] if p["name"] == preset_name), None)
@@ -278,7 +286,7 @@ def create_preset():
         schema: {$ref: '#/definitions/Error'}
     """
     ctx = _ctx()
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     name = (data.get("name") or "").strip()
     command = (data.get("command") or "").strip()
     if not name or not command:
@@ -328,7 +336,7 @@ def update_preset(name):
         schema: {$ref: '#/definitions/Error'}
     """
     ctx = _ctx()
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     cfg = ctx.load_config()
     preset = next((p for p in cfg["presets"] if p["name"] == name), None)
     if not preset:
