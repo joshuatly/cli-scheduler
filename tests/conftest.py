@@ -28,6 +28,15 @@ def client():
         yield client
 
 @pytest.fixture
+def slow_command():
+    """Return a command that prints "started", takes 8 seconds and then creates a file."""
+    def command(created_file):
+        if os.name == "nt":
+            return f'echo started& ping -n 9 127.0.0.1 >NUL & echo x > "{created_file}"'
+        return f"echo started; sleep 8; touch '{created_file}'"
+    return command
+
+@pytest.fixture
 def mock_env(monkeypatch):
     # Create temp dirs for testing
     temp_dir = tempfile.mkdtemp()

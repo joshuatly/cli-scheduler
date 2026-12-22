@@ -64,12 +64,11 @@ def test_setting(config, minutes):
 
 # --- Running jobs ---
 
-@posix_only
-def test_job_over_the_limit_is_stopped(client, mock_env):
+def test_job_over_the_limit_is_stopped(client, mock_env, slow_command):
     _set_limit(mock_env, 0.01)
     marker = os.path.join(mock_env["base"], "ran")
     started = time.time()
-    _add("stuck", f"echo started; sleep 8; touch '{marker}'")
+    _add("stuck", slow_command(marker))
     _add("next", "echo hi")
 
     job = _wait_until_over("stuck")

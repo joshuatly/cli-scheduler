@@ -44,8 +44,8 @@ def test_submit_job(client, mock_env):
     assert len(jobs) == 1
     assert jobs[0]['preset'] == 'TestPreset'
     assert jobs[0]['input_arg'] == 'input_arg'
-    # Check if {url} was replaced
-    assert jobs[0]['command'] == 'echo input_arg'
+    # Check if {url} was replaced, with the quoting for the shell of this system
+    assert jobs[0]['command'] == ('echo "input_arg"' if os.name == 'nt' else 'echo input_arg')
 
 def test_custom_command(client, mock_env):
     """Test custom command submission"""

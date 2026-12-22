@@ -76,8 +76,7 @@ def test_unknown_job(client, mock_env):
         assert client.get(path).status_code == 404
 
 
-@posix_only
-def test_cancel_running_job_stops_it(client, mock_env, monkeypatch):
+def test_cancel_running_job_stops_it(client, mock_env, monkeypatch, slow_command):
     """Including the rest of a command such as `download; clean up`."""
     terminate = psutil.Process.terminate
 
@@ -87,7 +86,7 @@ def test_cancel_running_job_stops_it(client, mock_env, monkeypatch):
 
     monkeypatch.setattr(psutil.Process, "terminate", terminate_slowly)
     marker = os.path.join(mock_env["base"], "ran")
-    _add("run", command=f"sleep 8; touch '{marker}'")
+    _add("run", command=slow_command(marker))
     app.runner.submit("run")
     _wait("run", "running")
     time.sleep(0.2)
