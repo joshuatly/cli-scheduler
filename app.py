@@ -8,6 +8,7 @@ import `app` directly keep working.
 """
 import os
 import threading
+from datetime import datetime
 
 from flasgger import Swagger
 from flask import Flask
@@ -101,11 +102,12 @@ _middleware.register(app, lambda: ALLOWED_IPS)
 
 
 @app.context_processor
-def _inject_footer():
+def _inject_page_info():
     cfg = load_config()
     return dict(
         footer_text=cfg.get("footer_text", ""),
         version=_config_loader.get_version_info(),
+        utc_offset=datetime.now().astimezone().isoformat()[-6:],  # e.g. +08:00
     )
 
 
@@ -120,8 +122,6 @@ def get_job(job_id):
 
 
 def update_job_status(job_id, status, exit_code=None):
-    from datetime import datetime
-
     updates = {"status": status}
     if exit_code is not None:
         updates["exit_code"] = exit_code

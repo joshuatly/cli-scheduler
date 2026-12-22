@@ -193,3 +193,17 @@ def test_tests_use_a_throwaway_home():
 
     for path in (app.CONFIG_FILE, app.STATS_FILE, app.LOGS_DIR, app.JOBS_FILE):
         assert os.path.realpath(path).startswith(os.path.realpath(TEST_HOME))
+
+
+def test_pages_carry_the_server_utc_offset(client, mock_env, monkeypatch):
+    """Stored times are in the server's zone; the browser needs the offset to show ages."""
+    if not hasattr(time, "tzset"):
+        return
+    try:
+        for tz, offset in (("UTC0", "+00:00"), ("XXX-5:30", "+05:30"), ("XXX8", "-08:00")):
+            monkeypatch.setenv("TZ", tz)
+            time.tzset()
+            assert f'data-utc-offset="{offset}"' in client.get("/").get_data(as_text=True)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
