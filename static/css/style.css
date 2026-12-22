@@ -167,6 +167,11 @@ a:hover {
     box-shadow: var(--shadow);
 }
 
+/* Also for elements with a display style of their own, such as buttons. */
+[hidden] {
+    display: none !important;
+}
+
 /* Forms */
 .form-group {
     margin-bottom: 1rem;
