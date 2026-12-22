@@ -203,3 +203,19 @@ def test_job_cancelled_in_the_queue_is_counted(client, mock_env, monkeypatch):
     _add("j")
     client.post("/api/jobs/j/cancel")
     assert [(j["id"], j["status"]) for j in recorded] == [("j", "cancelled")]
+
+
+# --- Queueing several at once ---
+
+def test_batch_is_stored_in_one_write_and_run_in_order(client, mock_env, monkeypatch):
+    submitted, writes = [], []
+    monkeypatch.setattr(app.runner, "submit", submitted.append)
+    save = app.STORAGE._save
+    monkeypatch.setattr(app.STORAGE, "_save", lambda jobs: (writes.append(len(jobs)), save(jobs)))
+
+    rv = client.post("/api/jobs", json={"preset": "TestPreset", "urls": ["a", "b", "c"]})
+
+    assert writes == [3]
+    stored = app.STORAGE.get_all_jobs()
+    assert [j["input_arg"] for j in stored] == ["a", "b", "c"]
+    assert [j["id"] for j in stored] == submitted == [j["id"] for j in rv.get_json()["jobs"]]

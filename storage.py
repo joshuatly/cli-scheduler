@@ -16,8 +16,11 @@ class JobStore(ABC):
         pass
 
     @abstractmethod
+    def add_jobs(self, jobs: List[Dict[str, Any]]):
+        """Store several jobs in one write."""
+
     def add_job(self, job: Dict[str, Any]):
-        pass
+        self.add_jobs([job])
 
     @abstractmethod
     def update_job(self, job_id: str, updates: Dict[str, Any]):
@@ -54,14 +57,13 @@ class JsonJobStore(JobStore):
                 return job
         return None
 
-    def add_job(self, job: Dict[str, Any]):
+    def add_jobs(self, jobs: List[Dict[str, Any]]):
         with self.lock:
-            jobs = self._load()
-            if jobs is None:
+            stored = self._load()
+            if stored is None:
                 jsonfile.keep_copy_of_damaged(self.file_path)
-                jobs = []
-            jobs.append(job)
-            self._save(jobs)
+                stored = []
+            self._save(stored + jobs)
 
     def update_job(self, job_id: str, updates: Dict[str, Any]):
         with self.lock:
@@ -147,13 +149,13 @@ class SqliteJobStore(JobStore):
         finally:
             conn.close()
 
-    def add_job(self, job: Dict[str, Any]):
+    def add_jobs(self, jobs: List[Dict[str, Any]]):
         conn = self._get_conn()
         try:
-            conn.execute('''
+            conn.executemany('''
                 INSERT INTO jobs (id, command, preset, input_arg, status, created_at, start_time, end_time, exit_code, cwd, log_file)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (
+            ''', [(
                 job['id'],
                 job['command'],
                 job.get('preset'),
@@ -165,7 +167,7 @@ class SqliteJobStore(JobStore):
                 job.get('exit_code'),
                 job.get('cwd'),
                 job.get('log_file')
-            ))
+            ) for job in jobs])
             conn.commit()
         finally:
             conn.close()

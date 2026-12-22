@@ -12,8 +12,9 @@ def build_jobs(preset_name, preset_cmd, urls, cwd):
 
 
 def queue_jobs(ctx, jobs):
+    """Store the jobs, then hand them to the worker in order."""
+    ctx.storage.add_jobs(jobs)
     for job in jobs:
-        ctx.storage.add_job(job)
         ctx.runner.submit(job["id"])
 
 

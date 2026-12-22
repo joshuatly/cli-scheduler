@@ -189,3 +189,17 @@ def test_sqlite_delete_more_jobs_than_a_query_has_variables(sqlite_store):
     sqlite_store.add_job(create_job("39999"))
     sqlite_store.delete_jobs([str(i) for i in range(40000)])
     assert [j["id"] for j in sqlite_store.get_all_jobs()] == ["keep"]
+
+# --- Tests for add_jobs ---
+
+@pytest.mark.parametrize("store_name", ["json_store", "sqlite_store"])
+def test_add_jobs_keeps_order(store_name, request):
+    store = request.getfixturevalue(store_name)
+    store.add_job(create_job("first"))
+    store.add_jobs([create_job("b"), create_job("a"), create_job("c")])
+    assert [j["id"] for j in store.get_all_jobs()] == ["first", "b", "a", "c"]
+
+def test_sqlite_add_jobs_is_all_or_nothing(sqlite_store):
+    with pytest.raises(sqlite3.IntegrityError):
+        sqlite_store.add_jobs([create_job("a"), create_job("a")])
+    assert sqlite_store.get_all_jobs() == []
