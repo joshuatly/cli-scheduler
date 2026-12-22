@@ -154,4 +154,6 @@ if not _is_reloader_parent():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port, debug=True)
+    # debug=True restarts the server when code changes (e.g. after git pull).
+    # The debugger stays off: its /console runs Python and skips the IP allowlist.
+    app.run(host="0.0.0.0", port=port, debug=True, use_debugger=False)

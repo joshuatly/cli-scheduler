@@ -87,3 +87,9 @@ def test_queued_jobs_run_once_after_restart(server):
     assert server["ran"].read_text().split() == ["q0", "q1"]
     assert {j["status"] for j in jobs} == {"finished"}
     assert "interrupted" not in (server["logs"] / "q0.log").read_text()
+
+
+def test_debug_console_is_not_exposed(server):
+    status, body = _get(server["url"] + "/console")
+    assert status == 404
+    assert "Interactive Console" not in body
