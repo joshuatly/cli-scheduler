@@ -79,6 +79,8 @@ else:
 
 # --- Flask app ---
 app = Flask(__name__)
+# Indented API output, also outside development mode.
+app.json.compact = False  # type: ignore[attr-defined]
 Swagger(app, template=SWAGGER_TEMPLATE, config=SWAGGER_CONFIG)
 
 # Shared context resolves storage/paths dynamically off this module.
@@ -101,12 +103,16 @@ _filters.register(app)
 _middleware.register(app, lambda: ALLOWED_IPS)
 
 
+# Read once: after a `git pull`, git already names a version that isn't running yet.
+VERSION = _config_loader.get_version_info()
+
+
 @app.context_processor
 def _inject_page_info():
     cfg = load_config()
     return dict(
         footer_text=cfg.get("footer_text", ""),
-        version=_config_loader.get_version_info(),
+        version=VERSION,
         utc_offset=datetime.now().astimezone().isoformat()[-6:],  # e.g. +08:00
     )
 
@@ -135,14 +141,18 @@ def update_job_status(job_id, status, exit_code=None):
 # --- Bootstrap ---
 
 def _is_reloader_parent():
-    """True in the outer of the two processes that `python app.py` creates.
+    """True in the outer of the two processes of a development server.
 
-    With debug=True, Werkzeug runs this file twice: an outer process that only
+    With FLASK_DEBUG=1, Werkzeug runs this file twice: an outer process that only
     restarts the server when code changes, and an inner one (marked with
     WERKZEUG_RUN_MAIN) that serves requests. A worker in both would run every
     queued job twice.
     """
-    return __name__ == "__main__" and os.environ.get("WERKZEUG_RUN_MAIN") != "true"
+    return (
+        __name__ == "__main__"
+        and app.debug
+        and os.environ.get("WERKZEUG_RUN_MAIN") != "true"
+    )
 
 
 if not _is_reloader_parent():
@@ -154,6 +164,6 @@ if not _is_reloader_parent():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    # debug=True restarts the server when code changes (e.g. after git pull).
-    # The debugger stays off: its /console runs Python and skips the IP allowlist.
-    app.run(host="0.0.0.0", port=port, debug=True, use_debugger=False)
+    # Only with FLASK_DEBUG=1 does the server restart itself when code changes. The
+    # debugger is always off: its /console runs Python and skips the IP allowlist.
+    app.run(host="0.0.0.0", port=port, use_debugger=False)

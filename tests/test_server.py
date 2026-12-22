@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 
+import psutil
 import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -45,9 +46,10 @@ def _wait_for(check, what, timeout=20):
     raise AssertionError(f"timed out waiting for {what}")
 
 
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
+@pytest.fixture(scope="module", params=["normal", "development"])
+def server(request, tmp_path_factory):
     """A server started with two jobs still queued from its previous run."""
+    development = request.param == "development"
     home = tmp_path_factory.mktemp("home")
     data = home / ".local" / "cli-scheduler"
     data.mkdir(parents=True)
@@ -65,12 +67,13 @@ def server(tmp_path_factory):
     log = open(home / "server.log", "w")
     process = subprocess.Popen(
         [sys.executable, "app.py"], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-        env={**os.environ, "HOME": str(home), "PORT": str(port)}, start_new_session=True,
+        env={**os.environ, "HOME": str(home), "PORT": str(port), "FLASK_DEBUG": str(int(development))},
+        start_new_session=True,
     )
     url = f"http://127.0.0.1:{port}"
     try:
         _wait_for(lambda: _get(url + "/api/jobs"), "the server to start")
-        yield {"url": url, "ran": ran, "logs": data / "logs"}
+        yield {"url": url, "ran": ran, "logs": data / "logs", "pid": process.pid, "development": development}
     finally:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
@@ -93,3 +96,15 @@ def test_debug_console_is_not_exposed(server):
     status, body = _get(server["url"] + "/console")
     assert status == 404
     assert "Interactive Console" not in body
+
+
+def test_restarts_on_code_changes_only_in_development(server):
+    """A `git pull` must not restart a server in the middle of a job."""
+    children = psutil.Process(server["pid"]).children()
+    reloader = any("app.py" in child.cmdline() for child in children)
+    assert reloader == server["development"]
+
+
+def test_api_output_is_indented(server):
+    """As it always was: scripts may read it with tools such as grep."""
+    assert '\n  "all_time": {' in _get(server["url"] + "/api/stats")[1]

@@ -20,3 +20,11 @@ def test_config_path_is_logged_once_not_per_page(client, mock_env, capsys):
     for _ in range(3):
         client.get("/presets")
     assert capsys.readouterr().out.count("Loading config from") == 1
+
+
+def test_footer_shows_the_version_that_is_running(client, mock_env, monkeypatch):
+    """After a `git pull` the old version keeps running until the server is restarted."""
+    monkeypatch.setattr(app._config_loader, "get_version_info", lambda: "v-pulled")
+    page = client.get("/").get_data(as_text=True)
+    assert app.VERSION in page
+    assert "v-pulled" not in page

@@ -39,7 +39,9 @@ python -m venv .venv
 
 ### Updating
 
-The server restarts itself when its code changes, so `git pull` is enough. Do it while no job is running: a job that is running at that moment is marked as failed, although its command carries on in the background next to the following job.
+Run `git pull`, then restart the application. The version at the bottom of every page is the one that is running.
+
+Restart while no job is running: a job that is running at that moment is marked as failed, and its command may carry on in the background. Queued jobs start again after the restart.
 
 ## Usage
 
@@ -172,7 +174,7 @@ Old jobs and their logs are removed once an hour. Their numbers stay in the stat
 
 ## Development
 
-*   **Backend**: Flask (`app.py`)
+*   **Backend**: Flask (`app.py`). Set the `FLASK_DEBUG=1` environment variable to have the server restart itself whenever the code changes.
 *   **Frontend**: HTML/CSS (`templates/`, `static/`)
 *   **Tests**: Run `uv run --extra dev pytest tests/`. They use a temporary home folder, so an installed scheduler is not affected.
 
