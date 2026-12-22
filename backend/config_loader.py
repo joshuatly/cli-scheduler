@@ -3,6 +3,8 @@ import os
 import subprocess
 import threading
 
+import jsonfile
+
 DEFAULT_CONFIG = {
     "presets": [
         {
@@ -46,11 +48,10 @@ def load_config(config_file, base_dir=None):
             return dict(DEFAULT_CONFIG)
 
         try:
-            with open(config_file, "r") as f:
-                print(f" * Loading config from: {config_file}")
-                return json.load(f)
-        except Exception:
-            print(f" * Config not found at {config_file}, using defaults")
+            print(f" * Loading config from: {config_file}")
+            return jsonfile.read(config_file, dict)
+        except Exception as e:
+            print(f" ! Cannot read config {config_file} ({e}); using defaults without presets")
             return {
                 "presets": [],
                 "storage_type": "json",
@@ -62,8 +63,12 @@ def load_config(config_file, base_dir=None):
 
 def save_config(config_file, config):
     with _lock:
-        with open(config_file, "w") as f:
-            json.dump(config, f, indent=4)
+        if os.path.exists(config_file):
+            try:
+                jsonfile.read(config_file, dict)
+            except ValueError:  # e.g. a typo from editing by hand
+                jsonfile.keep_copy_of_damaged(config_file)
+        jsonfile.write(config_file, config, indent=4)
 
 
 def get_version_info():
