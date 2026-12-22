@@ -4,11 +4,10 @@ All state-changing endpoints return JSON so the frontend can update in place
 without full page reloads.
 """
 import os
-import uuid
 from datetime import datetime
 
-from backend import job_list
-from backend.command import UnsafeInputError, render_command
+from backend import job_list, jobs
+from backend.command import UnsafeInputError
 from flask import Blueprint, current_app, jsonify, request
 
 
@@ -59,14 +58,14 @@ def list_jobs():
     per_page = request.args.get("per_page", 20, type=int)
     status_filter = request.args.get("status")
 
-    jobs = job_list.list_jobs(ctx.storage, status_filter)
+    matching = job_list.list_jobs(ctx.storage, status_filter)
 
-    total = len(jobs)
+    total = len(matching)
     total_pages = max(1, (total + per_page - 1) // per_page)
     start = (page - 1) * per_page
     return jsonify(
         {
-            "jobs": jobs[start : start + per_page],
+            "jobs": matching[start : start + per_page],
             "page": page,
             "per_page": per_page,
             "total": total,
@@ -128,12 +127,10 @@ def submit_jobs():
         return jsonify({"error": "No URLs provided for a preset that requires {url}"}), 400
 
     try:
-        new_jobs = [_build_job(preset_name, preset_cmd, url, cwd) for url in urls]
+        new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd)
     except UnsafeInputError as e:
         return jsonify({"error": str(e)}), 400
-    for job in new_jobs:
-        ctx.storage.add_job(job)
-        ctx.runner.submit(job["id"])
+    jobs.queue_jobs(ctx, new_jobs)
     return jsonify({"jobs": new_jobs}), 201
 
 
@@ -212,10 +209,7 @@ def rerun_job(job_id):
     if not original:
         return jsonify({"error": "Job not found"}), 404
 
-    new_job = _clone_for_rerun(original)
-    ctx.storage.add_job(new_job)
-    ctx.runner.submit(new_job["id"])
-    return jsonify(new_job), 201
+    return jsonify(jobs.rerun(ctx, original)), 201
 
 
 @bp.route("/jobs/<job_id>/log", methods=["GET"])
@@ -241,11 +235,7 @@ def job_log(job_id):
     if not job:
         return jsonify({"error": "Job not found"}), 404
 
-    log_path = os.path.join(ctx.logs_dir, job["log_file"])
-    if os.path.exists(log_path):
-        with open(log_path, "r") as f:
-            return jsonify({"content": f.read()})
-    return jsonify({"content": ""})
+    return jsonify({"content": jobs.read_log(ctx, job)})
 
 
 # --- Presets ---
@@ -456,37 +446,3 @@ def get_stats():
 @bp.route("/job/<job_id>/log", methods=["GET"])
 def legacy_job_log(job_id):
     return job_log(job_id)
-
-
-# --- Helpers ---
-
-def _build_job(preset_name, preset_cmd, url, cwd):
-    job_id = str(uuid.uuid4())
-    command = render_command(preset_cmd, url)
-    return {
-        "id": job_id,
-        "command": command,
-        "preset": preset_name if preset_name != "custom" else "Custom Command",
-        "input_arg": url,
-        "status": "queued",
-        "created_at": datetime.now().isoformat(),
-        "cwd": cwd,
-        "log_file": f"{job_id}.log",
-    }
-
-
-def _clone_for_rerun(original):
-    new_id = str(uuid.uuid4())
-    clone = original.copy()
-    clone.update(
-        {
-            "id": new_id,
-            "status": "queued",
-            "created_at": datetime.now().isoformat(),
-            "start_time": None,
-            "end_time": None,
-            "exit_code": None,
-            "log_file": f"{new_id}.log",
-        }
-    )
-    return clone

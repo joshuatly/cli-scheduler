@@ -5,11 +5,10 @@ API. Form POSTs stay server-rendered so non-JS clients and the existing test
 suite keep working.
 """
 import os
-import uuid
 from datetime import datetime
 
-from backend import job_list
-from backend.command import UnsafeInputError, render_command
+from backend import job_list, jobs
+from backend.command import UnsafeInputError
 from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
 
@@ -133,19 +132,13 @@ def job_details(job_id):
     if not job:
         return "Job not found", 404
 
-    log_content = ""
-    log_path = os.path.join(ctx.logs_dir, job["log_file"])
-    if os.path.exists(log_path):
-        with open(log_path, "r") as f:
-            log_content = f.read()
-
     # Carried over from the dashboard filter so prev/next walks the same list.
     status = request.args.get("status") or None
     prev_id, next_id = job_list.neighbours(ctx.storage, job_id, status)
     return render_template(
         "job.html",
         job=job,
-        log_content=log_content,
+        log_content=jobs.read_log(ctx, job),
         prev_id=prev_id,
         next_id=next_id,
         nav_status=status,
@@ -159,9 +152,7 @@ def rerun_job(job_id):
     if not original:
         return "Job not found", 404
 
-    new_job = _clone_for_rerun(original)
-    ctx.storage.add_job(new_job)
-    ctx.runner.submit(new_job["id"])
+    jobs.rerun(ctx, original)
     return redirect(url_for("views.index"))
 
 
@@ -229,12 +220,10 @@ def _handle_autoqueue(cfg, ctx):
 
 def _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd):
     try:
-        jobs = [_build_job(preset_name, preset_cmd, url, cwd) for url in urls]
+        new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd)
     except UnsafeInputError as e:
         return str(e), 400
-    for job in jobs:
-        ctx.storage.add_job(job)
-        ctx.runner.submit(job["id"])
+    jobs.queue_jobs(ctx, new_jobs)
     return redirect(url_for("views.index"))
 
 
@@ -263,35 +252,3 @@ def _prefill_values(ctx):
     default_values["cwd"] = request.args.get("cwd", os.path.expanduser("~"))
     default_values["urls"] = request.args.get("urls", "")
     return default_values
-
-
-def _build_job(preset_name, preset_cmd, url, cwd):
-    job_id = str(uuid.uuid4())
-    command = render_command(preset_cmd, url)
-    return {
-        "id": job_id,
-        "command": command,
-        "preset": preset_name if preset_name != "custom" else "Custom Command",
-        "input_arg": url,
-        "status": "queued",
-        "created_at": datetime.now().isoformat(),
-        "cwd": cwd,
-        "log_file": f"{job_id}.log",
-    }
-
-
-def _clone_for_rerun(original):
-    new_id = str(uuid.uuid4())
-    clone = original.copy()
-    clone.update(
-        {
-            "id": new_id,
-            "status": "queued",
-            "created_at": datetime.now().isoformat(),
-            "start_time": None,
-            "end_time": None,
-            "exit_code": None,
-            "log_file": f"{new_id}.log",
-        }
-    )
-    return clone
