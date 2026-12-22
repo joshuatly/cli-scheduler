@@ -3,6 +3,7 @@ import os
 import threading
 import time
 
+import psutil
 import pytest
 
 import app
@@ -76,9 +77,17 @@ def test_unknown_job(client, mock_env):
 
 
 @posix_only
-def test_cancel_running_job_stops_it(client, mock_env):
+def test_cancel_running_job_stops_it(client, mock_env, monkeypatch):
+    """Including the rest of a command such as `download; clean up`."""
+    terminate = psutil.Process.terminate
+
+    def terminate_slowly(process):  # as on a busy machine
+        terminate(process)
+        time.sleep(0.2)
+
+    monkeypatch.setattr(psutil.Process, "terminate", terminate_slowly)
     marker = os.path.join(mock_env["base"], "ran")
-    _add("run", command=f"sleep 2; touch '{marker}'")
+    _add("run", command=f"sleep 8; touch '{marker}'")
     app.runner.submit("run")
     _wait("run", "running")
     time.sleep(0.2)
@@ -89,7 +98,7 @@ def test_cancel_running_job_stops_it(client, mock_env):
     job = app.STORAGE.get_job("run")
     assert job["status"] == "cancelled"
     assert job["exit_code"] != 0
-    time.sleep(2)
+    time.sleep(0.2)
     assert not os.path.exists(marker)
 
 

@@ -77,15 +77,12 @@ class JobRunner:
         try:
             parent = psutil.Process(process.pid)
             children = parent.children(recursive=True)
-            for child in children:
+            # The shell first: once its current command ends, it would start the next one.
+            for p in [parent] + children:
                 try:
-                    child.terminate()
+                    p.terminate()
                 except psutil.NoSuchProcess:
                     pass
-            try:
-                parent.terminate()
-            except psutil.NoSuchProcess:
-                pass
             _, alive = psutil.wait_procs(children, timeout=3)
             for p in alive:
                 try:
