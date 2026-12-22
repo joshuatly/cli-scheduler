@@ -15,7 +15,7 @@ A lightweight, web-based task scheduler for running CLI commands and presets. Bu
 ## Installation
 
 1.  **Clone the repository** (or download the files).
-2.  **Install [uv](https://docs.astral.sh/uv/getting-started/installation/)**. It installs the dependencies, and Python if needed, on the first run.
+2.  **Install [uv](https://docs.astral.sh/uv/getting-started/installation/)**. It installs Python 3.12.11 and the dependencies on the first run. If it reports `No interpreter found for Python 3.12.11`, your uv is too old: run `uv self update`.
 3.  **Run the application**:
     ```bash
     # Linux
@@ -29,7 +29,7 @@ The application starts at `http://localhost:5000`. Set the `PORT` environment va
 
 ### Without uv
 
-With Python 3.9 or newer:
+With Python 3.11 or newer:
 
 ```bash
 python -m venv .venv
