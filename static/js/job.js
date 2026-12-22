@@ -2,6 +2,7 @@
 
 import { api } from './api.js';
 import { duration, escapeHtml, timeAgo } from './format.js';
+import { bindArrowKeys } from './shortcuts.js';
 import { toast } from './toast.js';
 
 const ACTIVE = new Set(['queued', 'running']);
@@ -144,6 +145,12 @@ elements.actions.addEventListener('click', async (event) => {
     } catch (err) {
         toast(err.message || 'Action failed', { type: 'error' });
     }
+});
+
+// Left/right follow the Prev/Next links, which are absent at either end.
+bindArrowKeys({
+    onLeft: () => document.querySelector('a[data-nav="prev"]')?.click(),
+    onRight: () => document.querySelector('a[data-nav="next"]')?.click(),
 });
 
 // Initial scroll + polling
