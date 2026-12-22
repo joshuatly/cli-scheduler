@@ -117,3 +117,13 @@ def test_log_is_shown(client, mock_env):
     assert client.get("/api/jobs/j/log").get_json() == {"content": "line 1\nline 2\n"}
     assert client.get("/api/job/j/log").get_json() == {"content": "line 1\nline 2\n"}
     assert "line 1\nline 2\n" in client.get("/job/j").get_data(as_text=True)
+
+
+def test_log_with_undecodable_output_is_shown(client, mock_env):
+    """Programs can print anything; one odd byte must not make the job page a 500."""
+    _add("j", "finished")
+    with open(os.path.join(mock_env["logs"], "j.log"), "wb") as f:
+        f.write(b"before \x81\xff after\n")
+    assert client.get("/job/j").status_code == 200
+    content = client.get("/api/jobs/j/log").get_json()["content"]
+    assert content.startswith("before ") and content.endswith(" after\n")

@@ -39,7 +39,8 @@ def read_log(ctx, job):
     path = os.path.join(ctx.logs_dir, job["log_file"])
     if not os.path.exists(path):
         return ""
-    with open(path, "r") as f:
+    # A program may print bytes that aren't valid text; show the rest of its output.
+    with open(path, "r", errors="replace") as f:
         return f.read()
 
 
