@@ -3,6 +3,7 @@ import errno
 import glob
 import json
 import os
+import re
 
 import pytest
 
@@ -60,7 +61,8 @@ def test_config_with_a_typo_is_kept_when_a_preset_is_added(client, mock_env, cap
     assert rv.status_code == 302
     (backup,) = _backups(mock_env["config"])
     assert open(backup).read() == typo
-    assert "line 1 column" in capsys.readouterr().out  # says where the typo is
+    # The message says where the typo is; which line that is depends on the Python version.
+    assert re.search(r"Cannot read config .*line \d+ column \d+", capsys.readouterr().out)
 
 
 # --- Writes replace the file in one step ---

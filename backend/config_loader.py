@@ -25,7 +25,7 @@ DEFAULT_CONFIG = {
 }
 
 _lock = threading.Lock()
-_announced = set()  # config files already mentioned in the log
+_announced: set = set()  # config files already mentioned in the log
 
 
 def load_config(config_file, base_dir=None):

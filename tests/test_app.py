@@ -200,10 +200,10 @@ def test_pages_carry_the_server_utc_offset(client, mock_env, monkeypatch):
     if not hasattr(time, "tzset"):
         return
     try:
-        for tz, offset in (("UTC0", "+00:00"), ("XXX-5:30", "+05:30"), ("XXX8", "-08:00")):
-            monkeypatch.setenv("TZ", tz)
-            time.tzset()
-            assert f'data-utc-offset="{offset}"' in client.get("/").get_data(as_text=True)
+        with monkeypatch.context() as m:
+            for tz, offset in (("UTC0", "+00:00"), ("XXX-5:30", "+05:30"), ("XXX8", "-08:00")):
+                m.setenv("TZ", tz)
+                time.tzset()
+                assert f'data-utc-offset="{offset}"' in client.get("/").get_data(as_text=True)
     finally:
-        monkeypatch.undo()
         time.tzset()

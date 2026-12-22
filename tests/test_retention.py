@@ -197,7 +197,7 @@ def test_log_that_cannot_be_removed_does_not_block_the_sweep(stats_env):
 
 
 def test_failed_deletion_does_not_count_jobs_twice(stats_env, monkeypatch):
-    store, logs, sweeper = stats_env
+    store, _, sweeper = stats_env
 
     def locked(ids):
         raise OSError("database is locked")

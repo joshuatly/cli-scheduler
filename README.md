@@ -122,7 +122,7 @@ From any job detail page, click **Edit** to open the New Job form pre-filled wit
 
 ### 5. JSON API
 
-Everything above is also available as a JSON API. Interactive documentation is at `/api/docs`.
+Jobs, presets and statistics are also available through a JSON API. It queues jobs from presets only, not custom commands. Interactive documentation is at `/api/docs`.
 
 ```bash
 curl -X POST http://localhost:5000/api/jobs -H 'Content-Type: application/json' \
