@@ -9,7 +9,7 @@
 3. **History, stats and presets could be wiped.** After a crash during a write, or a typo in `config.json`, the next save replaced the whole file. Writes are now all-or-nothing and damaged files are kept as a copy. (`e14c0a8`)
 4. **Edit ran jobs in the wrong folder.** The New Job page replaced the job's folder, and `?cwd=`, with the default. (`76417b2`)
 5. **Deleting a preset with an apostrophe in its name didn't ask first.** (`a4000a7`)
-6. **Cancel could be ignored** while a job was starting, and about 1 in 5 cancelled jobs showed exit code 0 (14 of 70 measured; the commit message says 1 in 4). (`8c66c13`)
+6. **Cancel was unreliable.** It could be ignored while a job was starting. On a busy machine, cancelling `download; cleanup` still ran `cleanup` in 38 of 400 tries; now 0 of 400. (`8c66c13`, `60bc917`)
 7. **Queueing 30 URLs with 3,000 past jobs:** 881 ms to 12 ms (JSON), 30 ms to 2.4 ms (SQLite). (`34fee65`)
 
 Each fix has a test that failed before it. The page scripts (4, and ages across time zones) were checked in Chromium.
@@ -17,7 +17,7 @@ Each fix has a test that failed before it. The page scripts (4, and ages across 
 ## Commits to look at yourself
 
 - `b381cda`: errors now show a plain 500 page in the browser; the traceback is in the server log.
-- `8c66c13`: the locking between cancel requests and the worker is the subtlest change.
+- `8c66c13` and `60bc917`: the locking between cancel requests and the worker and the order in which processes are stopped are the subtlest changes.
 - `e14c0a8`: changes how every JSON file is written.
 - `76417b2`: a `{url}` preset submitted without input now answers 400 instead of silently redirecting. Check this if a script of yours relies on the redirect.
 
@@ -33,7 +33,7 @@ Each fix has a test that failed before it. The page scripts (4, and ages across 
 
 | | Start | End |
 |---|---|---|
-| Python tests | 106 passed, 5 skipped | 163 passed, 5 skipped (Python 3.13 and 3.9) |
+| Python tests | 106 passed, 5 skipped | 163 passed, 5 skipped (Python 3.13 and 3.9, also under load) |
 | Original tests on the new code | | 106 passed, 5 skipped |
 | Extension tests | 39 passed | 39 passed (extension unchanged) |
 | mypy / pyright errors | 1 / 10 | 1 / 10 (the same ones) |
@@ -55,7 +55,7 @@ Not verified: Windows (the 5 skipped tests need it), Firefox and Safari, a real 
 | `a2df4a4` | Tests for cancel, rerun and logs | Current behaviour recorded before refactoring |
 | `36720cc` | Code duplicated in `api.py` and `views.py` moved to `backend/jobs.py` | Those tests pass unchanged |
 | `637e826` | Logs with undecodable bytes are shown | Job page and log API answered 500 |
-| `8c66c13` | Cancel races and exit code | Two race tests; exit code -15 in 10 of 10 runs, before 7 of 10 |
+| `8c66c13` | Cancel races and exit code | Two race tests. 14 of 70 cancelled jobs were stored with exit code 0 (the commit message says 1 in 4); now none |
 | `891bb63` | Stats can't fail a job; retention counts each job once | One job was counted 3 times in 3 sweeps |
 | `34fee65` | Batch of jobs stored in one write | Timings above |
 | `33f9735` | Malformed API requests get a 400 | `"urls": "https://…"` queued 19 one-letter jobs |
@@ -65,6 +65,8 @@ Not verified: Windows (the 5 skipped tests need it), Firefox and Safari, a real 
 | `89d7736` | Config without `presets` works; config path logged once | Pages answered 500; two log lines per page view |
 | `a81b883` | README corrected; broken entry point removed | Setup steps and test command run as written on Linux |
 | `dc1c35d` | Fixes from my own review | |
+| `d7ecfc7` | One of my new tests was unreliable under load | It failed in 4 of 28 runs with a busy disk. The cause was the test, not the scheduler |
+| `60bc917` | Cancel stops the shell before its current command | Found by that load test. Timings above; then 52 runs without a failure |
 
 ## Smaller proposals
 
@@ -77,7 +79,6 @@ Not verified: Windows (the 5 skipped tests need it), Firefox and Safari, a real 
 ## Deliberately not changed
 
 - **`run.sh`:** the README used to ask for `chmod +x run.sh`, which leaves a local change on every host. Any upstream edit to the file makes `git pull` abort there (tested).
-- **Order in which cancel stops processes:** no difference in 150 runs.
 - **`get_job` and `update_job_status` in `app.py`:** unused here, but documented as kept for outside tooling.
 - **Style findings from linters:** the repo has no linter configuration.
 
