@@ -19,7 +19,8 @@ SWAGGER_TEMPLATE = {
                 "input_arg": {"type": "string"},
                 "status": {
                     "type": "string",
-                    "enum": ["queued", "running", "finished", "failed", "cancelled"],
+                    "enum": ["queued", "running", "finished", "failed", "cancelled", "unconfirmed"],
+                    "description": "unconfirmed: a duplicate that only runs once it is confirmed",
                 },
                 "created_at": {"type": "string", "format": "date-time"},
                 "start_time": {"type": "string", "format": "date-time"},
@@ -28,6 +29,11 @@ SWAGGER_TEMPLATE = {
                 "cwd": {"type": "string"},
                 "log_file": {"type": "string"},
                 "no_time_limit": {"type": "boolean"},
+                "rerun_of": {"type": "string", "description": "Id of the job this one repeats"},
+                "duplicate_of": {
+                    "type": "string",
+                    "description": "Id of the earlier job with the same input, command and folder",
+                },
             },
         },
         "Preset": {

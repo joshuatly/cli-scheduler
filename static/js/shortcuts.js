@@ -4,7 +4,8 @@
 // works on them, so left/right can go on turning pages.
 function isEditing() {
     const el = document.activeElement;
-    return Boolean(el) && (el.isContentEditable || ['INPUT', 'TEXTAREA'].includes(el.tagName));
+    if (!el || el.type === 'checkbox') return false; // arrows do nothing in a checkbox
+    return (el.isContentEditable || ['INPUT', 'TEXTAREA'].includes(el.tagName));
 }
 
 export function bindArrowKeys({ onLeft, onRight }) {

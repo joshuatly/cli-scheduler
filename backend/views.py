@@ -139,6 +139,7 @@ def job_details(job_id):
     return render_template(
         "job.html",
         job=job,
+        latest_rerun=job_list.latest_rerun(ctx.storage, job_id),
         log_content=jobs.read_log(ctx, job),
         prev_id=prev_id,
         next_id=next_id,
@@ -153,7 +154,7 @@ def rerun_job(job_id):
     if not original:
         return "Job not found", 404
 
-    jobs.rerun(ctx, original)
+    jobs.rerun(ctx, [original])
     return redirect(url_for("views.index"))
 
 
@@ -165,6 +166,17 @@ def cancel_job(job_id):
 
     if not ctx.runner.cancel_job(job_id):
         return "Job already finished", 400
+    return redirect(url_for("views.job_details", job_id=job_id))
+
+
+@bp.route("/job/<job_id>/confirm", methods=["POST"])
+def confirm_job(job_id):
+    ctx = _ctx()
+    if not ctx.storage.get_job(job_id):
+        return "Job not found", 404
+
+    if not ctx.runner.confirm_job(job_id):
+        return "Job is not waiting for confirmation", 400
     return redirect(url_for("views.job_details", job_id=job_id))
 
 

@@ -156,11 +156,13 @@ def test_rerun_queues_a_clean_copy(client, mock_env, monkeypatch):
     _add("old", "failed", start_time="2026-01-01T00:00:01", end_time="2026-01-01T00:00:02", exit_code=1)
 
     assert client.post("/rerun/old").status_code == 302
+    app.STORAGE.update_job(submitted[0], {"status": "failed"})  # or the next one is a duplicate
     rv = client.post("/api/jobs/old/rerun")
     assert rv.status_code == 201
 
     old, *copies = app.STORAGE.get_all_jobs()
     assert old["status"] == "failed"
+    copies[0]["status"] = "queued"
     assert [c["id"] for c in copies] == submitted
     assert copies[1] == rv.get_json()
     for copy in copies:

@@ -452,6 +452,17 @@ export async function submitJob({ serverUrl, preset, url, cwd }, fetchImpl = fet
   return { ok: false, error: describeFailure(response.status, body) };
 }
 
+/**
+ * What to tell the person after a successful send. The scheduler holds a link it
+ * already has until someone confirms it (schedulers before that feature never do).
+ */
+export function describeSent(jobs, where) {
+  if (jobs[0] && jobs[0].status === "unconfirmed") {
+    return { held: true, title: `Already sent to ${where}. Click to confirm running it again` };
+  }
+  return { held: false, title: `Queued with ${where}` };
+}
+
 /** GET the preset names from the scheduler. Throws with a readable message. */
 export async function fetchPresets(serverUrl, fetchImpl = fetch, timeoutMs = PRESETS_TIMEOUT_MS) {
   const { response, body } = await requestJson(fetchImpl, serverUrl, "/api/presets", {}, timeoutMs);

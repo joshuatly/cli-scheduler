@@ -108,12 +108,16 @@ class SqliteJobStore(JobStore):
                     exit_code INTEGER,
                     cwd TEXT,
                     log_file TEXT,
-                    no_time_limit INTEGER
+                    no_time_limit INTEGER,
+                    rerun_of TEXT,
+                    duplicate_of TEXT
                 )
             ''')
             columns = [row[1] for row in conn.execute('PRAGMA table_info(jobs)')]
-            if 'no_time_limit' not in columns:  # a database from an older version
-                conn.execute('ALTER TABLE jobs ADD COLUMN no_time_limit INTEGER')
+            # A database from an older version lacks the later columns. Keep their order.
+            for name, kind in (('no_time_limit', 'INTEGER'), ('rerun_of', 'TEXT'), ('duplicate_of', 'TEXT')):
+                if name not in columns:
+                    conn.execute(f'ALTER TABLE jobs ADD COLUMN {name} {kind}')
             conn.commit()
         finally:
             conn.close()
@@ -131,7 +135,9 @@ class SqliteJobStore(JobStore):
             "exit_code": row[8],
             "cwd": row[9],
             "log_file": row[10],
-            "no_time_limit": bool(row[11])
+            "no_time_limit": bool(row[11]),
+            "rerun_of": row[12],
+            "duplicate_of": row[13]
         }
 
     def get_all_jobs(self) -> List[Dict[str, Any]]:
@@ -158,8 +164,8 @@ class SqliteJobStore(JobStore):
         conn = self._get_conn()
         try:
             conn.executemany('''
-                INSERT INTO jobs (id, command, preset, input_arg, status, created_at, start_time, end_time, exit_code, cwd, log_file, no_time_limit)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO jobs (id, command, preset, input_arg, status, created_at, start_time, end_time, exit_code, cwd, log_file, no_time_limit, rerun_of, duplicate_of)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', [(
                 job['id'],
                 job['command'],
@@ -172,7 +178,9 @@ class SqliteJobStore(JobStore):
                 job.get('exit_code'),
                 job.get('cwd'),
                 job.get('log_file'),
-                bool(job.get('no_time_limit'))
+                bool(job.get('no_time_limit')),
+                job.get('rerun_of'),
+                job.get('duplicate_of')
             ) for job in jobs])
             conn.commit()
         finally:

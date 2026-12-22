@@ -54,21 +54,36 @@ class JobRunner:
                         f.write("\n\n[System] Job interrupted by server restart.")
 
     def cancel_job(self, job_id):
-        """Mark a queued or running job as cancelled and stop it if it has started.
+        """Mark a job that isn't over as cancelled and stop it if it has started.
 
         Returns the updated job, or None if there was nothing left to cancel.
         """
         with self._status_lock:
             job = self.ctx.storage.get_job(job_id)
-            if not job or job.get("status") not in ACTIVE_STATUSES:
+            if not job or job.get("status") not in (*ACTIVE_STATUSES, "unconfirmed"):
                 return None
             self.ctx.storage.update_job(
                 job_id, {"status": "cancelled", "end_time": datetime.now().isoformat()}
             )
-        if job["status"] == "queued":
+        if job["status"] != "running":
             self._record_stats(job_id)  # the worker skips this job, so it won't
         self._stop_process(job_id)
         return self.ctx.storage.get_job(job_id)
+
+    def confirm_job(self, job_id):
+        """Queue a job that was held as a duplicate.
+
+        Returns the updated job, or None if it wasn't waiting for confirmation.
+        """
+        with self._status_lock:
+            job = self.ctx.storage.get_job(job_id)
+            if not job or job.get("status") != "unconfirmed":
+                return None
+            # It enters the queue now; the wait for an answer isn't time in the queue.
+            updates = {"status": "queued", "created_at": datetime.now().isoformat()}
+            self.ctx.storage.update_job(job_id, updates)
+        self.submit(job_id)
+        return {**job, **updates}
 
     def _stop_process(self, job_id):
         """Terminate a running job's process tree. Safe to call when not running."""
@@ -216,7 +231,8 @@ class JobRunner:
 class RetentionSweeper:
     """Background thread that periodically prunes old job records and their log files.
 
-    Only terminal jobs (finished/failed/cancelled) are eligible for deletion.
+    Only jobs that are over (finished/failed/cancelled), and duplicates that nobody
+    confirmed, are eligible for deletion. The latter never ran, so stats ignore them.
     Reads config on each sweep so changes take effect without restart.
     """
 
@@ -248,14 +264,14 @@ class RetentionSweeper:
             return
 
         all_jobs = self.ctx.storage.get_all_jobs()
-        terminal = [j for j in all_jobs
-                    if j["status"] in ("finished", "failed", "cancelled")]
+        deletable = [j for j in all_jobs
+                    if j["status"] in ("finished", "failed", "cancelled", "unconfirmed")]
 
         to_delete = set()
 
         if max_age_days:
             cutoff = datetime.now() - timedelta(days=max_age_days)
-            for job in terminal:
+            for job in deletable:
                 try:
                     if datetime.fromisoformat(job["created_at"]) < cutoff:
                         to_delete.add(job["id"])
@@ -263,7 +279,7 @@ class RetentionSweeper:
                     pass
 
         if max_jobs:
-            remaining = [j for j in terminal if j["id"] not in to_delete]
+            remaining = [j for j in deletable if j["id"] not in to_delete]
             remaining.sort(key=lambda j: j.get("created_at", ""), reverse=True)
             if len(remaining) > max_jobs:
                 to_delete.update(j["id"] for j in remaining[max_jobs:])
@@ -271,7 +287,7 @@ class RetentionSweeper:
         if not to_delete:
             return
 
-        jobs_to_delete = [j for j in terminal if j["id"] in to_delete]
+        jobs_to_delete = [j for j in deletable if j["id"] in to_delete]
 
         # Count any untracked jobs before deletion so history survives the sweep, but
         # forget their ids only afterwards: if deleting fails, the next sweep sees the

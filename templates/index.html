@@ -13,9 +13,15 @@
             <option value="finished">Finished</option>
             <option value="failed">Failed</option>
             <option value="cancelled">Cancelled</option>
+            <option value="unconfirmed">Unconfirmed</option>
         </select>
 
         <button type="button" class="btn btn-ghost" id="refresh-now" title="Refresh now">↻ Refresh</button>
+
+        <span class="actions" id="bulk-actions" hidden>
+            <button type="button" class="btn" id="rerun-selected">Rerun selected</button>
+            <button type="button" class="btn btn-ghost" id="clear-selection">Clear</button>
+        </span>
 
         <span class="live-indicator" id="live-indicator">
             <span class="dot"></span>
@@ -28,6 +34,9 @@
         <table>
             <thead>
                 <tr>
+                    <th class="select-cell"><input type="checkbox" id="select-all" disabled
+                            title="Select all failed jobs on this page"
+                            aria-label="Select all failed jobs on this page"></th>
                     <th>Status</th>
                     <th>Preset</th>
                     <th>Input / Command</th>

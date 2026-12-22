@@ -16,6 +16,8 @@ const state = {
     totalPages: 1,
     totalJobs: 0,
     hasActive: false,
+    jobs: [], // the page as last rendered
+    selected: new Set(), // ids to rerun; kept when turning pages
     timer: null,
     abort: null,
     visible: !document.hidden,
@@ -44,16 +46,66 @@ function writeStateToUrl({ replace = false } = {}) {
     window.history[method]({ page: state.page, status: state.status }, '', url);
 }
 
+/** Failed, and not rerun yet. A rerun that was cancelled leaves the job still to do. */
+function canRerun(job) {
+    return job.status === 'failed' && (!job.latest_rerun || job.latest_rerun.status === 'cancelled');
+}
+
 function renderRows(jobs) {
     const tbody = $('#jobs-tbody');
+    state.jobs = jobs;
+    for (const job of jobs) {
+        if (!canRerun(job)) state.selected.delete(job.id);
+    }
+    // Replacing the rows drops the keyboard focus; put it back on the same control.
+    const focused = tbody.contains(document.activeElement) ? document.activeElement : null;
+    const focusedJob = focused?.closest('tr')?.dataset.jobId;
+    const focusedAction = focused?.dataset.action;
+
     if (!jobs.length) {
         tbody.innerHTML = '';
         $('#empty-state').hidden = false;
+        renderSelection();
         return;
     }
     $('#empty-state').hidden = true;
 
     tbody.innerHTML = jobs.map(renderRow).join('');
+    renderSelection();
+    if (focusedJob && focusedAction) {
+        tbody.querySelector(`[data-job-id="${CSS.escape(focusedJob)}"] [data-action="${focusedAction}"]`)?.focus();
+    }
+}
+
+function renderSelection() {
+    const count = state.selected.size;
+    $('#bulk-actions').hidden = count === 0;
+    $('#rerun-selected').textContent = `Rerun selected (${count})`;
+
+    const selectable = state.jobs.filter(canRerun);
+    const chosen = selectable.filter((job) => state.selected.has(job.id)).length;
+    const all = $('#select-all');
+    all.disabled = selectable.length === 0;
+    all.checked = chosen > 0 && chosen === selectable.length;
+    all.indeterminate = chosen > 0 && chosen < selectable.length;
+}
+
+/** How this job relates to others: rerun, a rerun itself, or a duplicate. */
+function renderRelations(job) {
+    const link = (id, text) => `<small><a href="/job/${encodeURIComponent(id)}">${escapeHtml(text)}</a></small>`;
+    const parts = [];
+    if (job.latest_rerun) parts.push(link(job.latest_rerun.id, `↻ Rerun: ${job.latest_rerun.status}`));
+    if (job.rerun_of) parts.push(link(job.rerun_of, '↻ Rerun of earlier job'));
+    if (job.status === 'unconfirmed' && job.duplicate_of) parts.push(link(job.duplicate_of, 'Same as earlier job'));
+    return parts.join('');
+}
+
+function renderActions(job, jobUrl) {
+    const button = (action, label) => `<button type="button" class="btn-link" data-action="${action}">${label}</button>`;
+    const parts = [`<a href="${jobUrl}">View</a>`];
+    if (canRerun(job)) parts.push(button('rerun', 'Rerun'));
+    if (job.status === 'unconfirmed') parts.push(button('confirm', 'Confirm'), button('cancel', 'Cancel'));
+    return `<div class="stack-sm">${parts.join('')}</div>`;
 }
 
 function renderRow(job) {
@@ -62,10 +114,19 @@ function renderRow(job) {
     const durations = renderDurations(job);
     const query = state.status ? `?status=${encodeURIComponent(state.status)}` : '';
     const jobUrl = `/job/${encodeURIComponent(job.id)}${query}`;
+    const checkbox = canRerun(job)
+        ? `<input type="checkbox" data-action="select" aria-label="Select this failed job" ${state.selected.has(job.id) ? 'checked' : ''}>`
+        : '';
 
     return `
         <tr data-job-id="${escapeHtml(job.id)}">
-            <td><span class="status ${escapeHtml(job.status)}">${escapeHtml(job.status)}</span></td>
+            <td class="select-cell">${checkbox}</td>
+            <td>
+                <div class="stack-sm">
+                    <span><span class="status ${escapeHtml(job.status)}">${escapeHtml(job.status)}</span></span>
+                    ${renderRelations(job)}
+                </div>
+            </td>
             <td>${escapeHtml(job.preset || '')}</td>
             <td title="${escapeHtml(job.command || '')}" style="max-width: 400px;">
                 <div class="cell-primary">${escapeHtml(inputArg)}</div>
@@ -73,7 +134,7 @@ function renderRow(job) {
             </td>
             <td>${timeline}</td>
             <td>${durations}</td>
-            <td><a href="${jobUrl}">View</a></td>
+            <td>${renderActions(job, jobUrl)}</td>
         </tr>
     `;
 }
@@ -226,9 +287,73 @@ function goToPage(page) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+/** Run one action with its button disabled, then show the result in the table. */
+async function perform(button, action) {
+    button.disabled = true;
+    try {
+        await action();
+    } catch (err) {
+        toast(err.message || 'Action failed', { type: 'error' });
+    }
+    await fetchAndRender();
+    button.disabled = false;
+    schedule();
+}
+
+function toastQueued(jobs) {
+    const held = jobs.filter((job) => job.status === 'unconfirmed').length;
+    const queued = jobs.length - held;
+    if (queued) toast(`${queued} ${queued === 1 ? 'job' : 'jobs'} queued`, { type: 'success' });
+    if (held) toast(`${held} already queued or finished since: confirm to run again`, { timeout: 7000 });
+}
+
+function onRowAction(event) {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    const id = button.closest('tr').dataset.jobId;
+    const actions = {
+        rerun: async () => toastQueued([await api.rerunJob(id)]),
+        confirm: async () => toastQueued([await api.confirmJob(id)]),
+        cancel: async () => {
+            await api.cancelJob(id);
+            toast('Job cancelled', { type: 'success' });
+        },
+    };
+    perform(button, actions[button.dataset.action]);
+}
+
+function bindSelection() {
+    const select = (id, on) => (on ? state.selected.add(id) : state.selected.delete(id));
+
+    $('#jobs-tbody').addEventListener('change', (event) => {
+        if (event.target.dataset.action !== 'select') return;
+        select(event.target.closest('tr').dataset.jobId, event.target.checked);
+        renderSelection();
+    });
+    $('#select-all').addEventListener('change', (event) => {
+        state.jobs.filter(canRerun).forEach((job) => select(job.id, event.target.checked));
+        renderRows(state.jobs);
+    });
+    $('#clear-selection').addEventListener('click', () => {
+        state.selected.clear();
+        renderRows(state.jobs);
+    });
+    $('#rerun-selected').addEventListener('click', (event) => {
+        perform(event.currentTarget, async () => {
+            const { jobs } = await api.rerunJobs([...state.selected]);
+            state.selected.clear();
+            toastQueued(jobs);
+        });
+    });
+}
+
 function bindEvents() {
+    $('#jobs-tbody').addEventListener('click', onRowAction);
+    bindSelection();
+
     $('#status-filter').addEventListener('change', (event) => {
         state.status = event.target.value;
+        state.selected.clear();
         state.page = 1;
         writeStateToUrl();
         fetchAndRender().then(schedule);

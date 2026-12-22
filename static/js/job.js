@@ -5,7 +5,7 @@ import { duration, escapeHtml, timeAgo } from './format.js';
 import { bindArrowKeys } from './shortcuts.js';
 import { toast } from './toast.js';
 
-const ACTIVE = new Set(['queued', 'running']);
+const ACTIVE = new Set(['queued', 'running', 'unconfirmed']); // can still change
 const POLL_INTERVAL_MS = 2000;
 
 const root = document.querySelector('[data-job-root]');
@@ -79,6 +79,11 @@ function renderActions(job) {
     const active = ACTIVE.has(job.status);
     const cancelBtn = elements.actions.querySelector('[data-action="cancel"]');
     if (cancelBtn) cancelBtn.hidden = !active;
+    const unconfirmed = job.status === 'unconfirmed';
+    elements.actions.querySelector('[data-action="confirm"]').hidden = !unconfirmed;
+    elements.actions.querySelector('[data-action="rerun"]').hidden = unconfirmed;
+    const note = document.querySelector('[data-field="duplicate"]');
+    if (note) note.hidden = !unconfirmed;
 }
 
 async function refreshJob() {
@@ -135,9 +140,15 @@ elements.actions.addEventListener('click', async (event) => {
             toast('Job cancelled', { type: 'success' });
             await refreshJob();
             schedulePoll();
+        } else if (button.dataset.action === 'confirm') {
+            await api.confirmJob(jobId);
+            toast('Job queued', { type: 'success' });
+            await refreshJob();
+            schedulePoll();
         } else if (button.dataset.action === 'rerun') {
             const res = await api.rerunJob(jobId);
-            toast('Job rerun queued', { type: 'success' });
+            // The page of the new job says so if it has to be confirmed first.
+            if (res && res.status === 'queued') toast('Job rerun queued', { type: 'success' });
             if (res && res.id) {
                 window.location.href = `/job/${encodeURIComponent(res.id)}`;
             }

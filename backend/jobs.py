@@ -1,9 +1,15 @@
 """Creating, queueing and reading jobs, shared by the HTML pages and the JSON API."""
 import os
+import threading
 import uuid
 from datetime import datetime
 
 from backend.command import render_command
+from backend.worker import ACTIVE_STATUSES
+
+# Held while new jobs are compared with the stored ones and then added, so that two
+# requests at the same moment can't both conclude that a link is new.
+_add_lock = threading.Lock()
 
 
 def build_jobs(preset_name, preset_cmd, urls, cwd, no_time_limit=False):
@@ -12,16 +18,29 @@ def build_jobs(preset_name, preset_cmd, urls, cwd, no_time_limit=False):
 
 
 def queue_jobs(ctx, jobs):
-    """Store the jobs, then hand them to the worker in order."""
-    ctx.storage.add_jobs(jobs)
+    """Store the jobs, then hand them to the worker in order.
+
+    Duplicates are stored as "unconfirmed" and wait for JobRunner.confirm_job.
+    """
+    with _add_lock:
+        _hold_duplicates(ctx.storage.get_all_jobs(), jobs)
+        ctx.storage.add_jobs(jobs)
     for job in jobs:
-        ctx.runner.submit(job["id"])
+        if job["status"] == "queued":
+            ctx.runner.submit(job["id"])
 
 
-def rerun(ctx, original):
-    """Queue a fresh copy of a job and return it."""
+def rerun(ctx, originals):
+    """Queue a fresh copy of each job, oldest first, and return the copies."""
+    originals = sorted(originals, key=lambda j: j.get("created_at") or "")
+    copies = [_copy_job(original) for original in originals]
+    queue_jobs(ctx, copies)
+    return copies
+
+
+def _copy_job(original):
     new_id = str(uuid.uuid4())
-    job = {
+    return {
         **original,
         "id": new_id,
         "status": "queued",
@@ -30,9 +49,43 @@ def rerun(ctx, original):
         "end_time": None,
         "exit_code": None,
         "log_file": f"{new_id}.log",
+        "rerun_of": original["id"],
+        "duplicate_of": None,
     }
-    queue_jobs(ctx, [job])
-    return job
+
+
+def _hold_duplicates(stored, new_jobs):
+    """Mark the new jobs whose link is already queued, running or finished.
+
+    What counts is the last job with the same input, command and folder. If it failed
+    or was cancelled, the link may be queued again. Jobs without input are never held:
+    a command such as a backup is meant to be repeated.
+    """
+    last = {}
+    for job in sorted(stored, key=lambda j: j.get("created_at") or ""):
+        key = _duplicate_key(job)
+        if not key or job["status"] == "unconfirmed":
+            continue
+        # A job that is still to run matters more than a later one that was cancelled.
+        if key in last and last[key]["status"] in ACTIVE_STATUSES and job["status"] not in ACTIVE_STATUSES:
+            continue
+        last[key] = job
+
+    for job in new_jobs:
+        key = _duplicate_key(job)
+        if not key:
+            continue
+        previous = last.get(key)
+        if previous and previous["status"] not in ("failed", "cancelled"):
+            job.update(status="unconfirmed", duplicate_of=previous["id"])
+        else:
+            last[key] = job
+
+
+def _duplicate_key(job):
+    if not job.get("input_arg"):
+        return None
+    return job["input_arg"], job["command"], job.get("cwd")
 
 
 def read_log(ctx, job):
@@ -57,4 +110,6 @@ def _build_job(preset_name, preset_cmd, url, cwd, no_time_limit):
         "cwd": cwd,
         "log_file": f"{job_id}.log",
         "no_time_limit": no_time_limit,
+        "rerun_of": None,
+        "duplicate_of": None,
     }
