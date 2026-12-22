@@ -24,6 +24,11 @@
     box-sizing: border-box;
 }
 
+/* Without this, any class that sets display (e.g. .btn) defeats `hidden`. */
+[hidden] {
+    display: none !important;
+}
+
 html,
 body {
     margin: 0;
