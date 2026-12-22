@@ -101,7 +101,7 @@ def test_debug_console_is_not_exposed(server):
 def test_restarts_on_code_changes_only_in_development(server):
     """A `git pull` must not restart a server in the middle of a job."""
     children = psutil.Process(server["pid"]).children()
-    reloader = any("app.py" in child.cmdline() for child in children)
+    reloader = any(child.cmdline()[-1].endswith("app.py") for child in children)
     assert reloader == server["development"]
 
 
