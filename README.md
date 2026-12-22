@@ -14,52 +14,32 @@ A lightweight, web-based task scheduler for running CLI commands and presets. Bu
 
 ## Installation
 
-1.  **Clone the repository** (or download files).
-2.  **Install Python 3.x**.
+1.  **Clone the repository** (or download the files).
+2.  **Install [uv](https://docs.astral.sh/uv/getting-started/installation/)**. It installs the dependencies, and Python if needed, on the first run.
 3.  **Run the application**:
-
-### Windows
-Double-click `run.bat` or run in PowerShell:
-```powershell
-.\run.bat
-```
-
-### Linux
-Make the script executable and run it:
-```bash
-chmod +x run.sh
-./run.sh
-```
-
-The application will start at `http://localhost:5000`.
-
-## Installation with uv
-
-If you prefer using [uv](https://github.com/astral-sh/uv) for fast dependency management:
-
-1.  **Install uv** (if not installed):
     ```bash
-    pip install uv
-    ```
-
-2.  **Create a virtual environment**:
-    ```bash
-    uv venv
-    ```
-
-3.  **Install dependencies**:
-    ```bash
-    uv pip install -r requirements.txt
-    ```
-
-4.  **Run the application**:
-    ```bash
-    # Windows
-    .venv\Scripts\python app.py
-
     # Linux
-    uv run app.py
+    bash run.sh
+
+    # Windows (or double-click run.bat)
+    .\run.bat
     ```
+
+The application starts at `http://localhost:5000`. Set the `PORT` environment variable to use another port.
+
+### Without uv
+
+With Python 3.9 or newer:
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt    # Windows: .venv\Scripts\pip
+.venv/bin/python app.py                      # Windows: .venv\Scripts\python
+```
+
+### Updating
+
+The server restarts itself when its code changes, so `git pull` is enough. Do it while no job is running: a job that is running at that moment is marked as failed, although its command carries on in the background next to the following job.
 
 ## Usage
 
@@ -67,7 +47,7 @@ If you prefer using [uv](https://github.com/astral-sh/uv) for fast dependency ma
 The home page shows a list of all jobs.
 *   **Status**: Color-coded badges.
 *   **Logs**: Click "View" to see the full output of any job.
-*   **Auto-Refresh**: The dashboard updates every 5 seconds.
+*   **Auto-Refresh**: The dashboard updates every 3 seconds while a job on the page is queued or running, otherwise every 6 seconds.
 *   **Keyboard**: `←` / `→` go to the previous / next page. On a job page they open the previous (newer) / next (older) job, staying within the status filter you opened it from.
 
 ### 2. Submit Jobs
@@ -122,8 +102,8 @@ Add `autoqueue=1` to bypass the form entirely — jobs are created and queued im
 |-----------|----------|-------------|
 | `autoqueue` | Yes | Must be `1` to trigger auto-queue |
 | `preset` | Yes | Name of an existing preset |
-| `urls` | No | Newline-separated input args; one job created per line |
-| `cwd` | No | Working directory; defaults to home directory |
+| `urls` | If the preset uses `{url}` | Newline-separated input args; one job created per line |
+| `cwd` | No | Working directory; defaults to the home directory (the preset's own working directory is not used here) |
 
 **Example:**
 ```
@@ -140,7 +120,16 @@ From any job detail page, click **Edit** to open the New Job form pre-filled wit
 /submit?retry_job_id=<job_id>
 ```
 
-### 5. Chrome Extension
+### 5. JSON API
+
+Everything above is also available as a JSON API. Interactive documentation is at `/api/docs`.
+
+```bash
+curl -X POST http://localhost:5000/api/jobs -H 'Content-Type: application/json' \
+  -d '{"preset": "Echo Test", "urls": ["https://example.com"]}'
+```
+
+### 6. Chrome Extension
 
 `browser-extension/` contains a Chrome extension that adds **Send link / Send page to CLI Scheduler** to the right-click menu, with presets chosen by domain. See [browser-extension/README.md](browser-extension/README.md) for install and release steps.
 
@@ -158,18 +147,34 @@ The application stores configuration and data in standard system locations:
 *   **Data**: `~/.local/cli-scheduler/`
 *   **Logs**: `~/.local/cli-scheduler/logs/`
 
+### Settings
+
+`config.json` is created on the first start. See [config.example.json](config.example.json) for a complete example. Settings marked with * are read at startup, so restart the application after changing them.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `presets` | two examples | Command presets, normally edited on the Presets page |
+| `allowed_ips` * | `["127.0.0.1", "192.168.*"]` | Client addresses that may connect; a trailing `*` matches any ending |
+| `storage_type` * | `"json"` | `"json"` or `"sqlite"` |
+| `db_path` * | `jobs.json` / `jobs.db` in the data folder | Job history file. Use a different file for each `storage_type` |
+| `log_dir` * | `logs` in the data folder | Folder for job output |
+| `retention_max_jobs` | no limit | Keep only this many finished, failed or cancelled jobs |
+| `retention_max_age_days` | no limit | Delete finished, failed or cancelled jobs older than this |
+| `footer_text` | empty | Text at the bottom of every page |
+
+Old jobs and their logs are removed once an hour. Their numbers stay in the statistics.
+
 ### Files
-*   `config.json`: Master configuration file.
-    *   `storage_type`: Set to `"json"` (default) or `"sqlite"`.
-    *   `allowed_ips`: List of allowed IPs or patterns (e.g., `["127.0.0.1", "192.168.*"]`).
-*   `jobs.json` / `jobs.db`: Stores job history (depending on `storage_type`).
-*   `logs/`: Directory containing text logs for each job.
+*   `jobs.json` / `jobs.db`: Job history (depending on `storage_type`).
+*   `stats.json`: Totals for the Stats page.
+*   `logs/`: The output of each job.
+*   `*.corrupt-<time>`: A copy of a JSON file that could not be read, e.g. because of a typo in `config.json`, made before it was overwritten.
 
 ## Development
 
 *   **Backend**: Flask (`app.py`)
 *   **Frontend**: HTML/CSS (`templates/`, `static/`)
-*   **Tests**: Run `python -m pytest tests/` to verify functionality.
+*   **Tests**: Run `uv run --extra dev pytest tests/`. They use a temporary home folder, so an installed scheduler is not affected.
 
 ## License
 Open Source.

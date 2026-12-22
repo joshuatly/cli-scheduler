@@ -12,6 +12,3 @@ dependencies = [
 dev = [
     "pytest",
 ]
-
-[project.scripts]
-cli-scheduler = "app:app"
