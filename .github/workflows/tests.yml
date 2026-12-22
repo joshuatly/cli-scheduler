@@ -1,0 +1,36 @@
+name: Python tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["browser-extension/**"]
+  pull_request:
+    paths-ignore: ["browser-extension/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.9"}  # the oldest supported version
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.13"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Test
+        run: uv run --locked --python ${{ matrix.python }} --extra dev pytest tests/
