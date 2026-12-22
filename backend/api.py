@@ -97,6 +97,10 @@ def submit_jobs():
               type: array
               items: {type: string}
             cwd: {type: string}
+            no_time_limit:
+              type: boolean
+              default: false
+              description: Let the jobs run longer than job_time_limit_minutes in config.json
     responses:
       201:
         description: Jobs created
@@ -114,11 +118,16 @@ def submit_jobs():
     data = _json_object()
     preset_name = data.get("preset")
     urls = data.get("urls") or []
+    no_time_limit = data.get("no_time_limit")
+    if no_time_limit is None:
+        no_time_limit = False
 
     if not preset_name:
         return jsonify({"error": "Missing 'preset' field"}), 400
     if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
         return jsonify({"error": "'urls' must be a list of strings"}), 400
+    if not isinstance(no_time_limit, bool):
+        return jsonify({"error": "'no_time_limit' must be true or false"}), 400
 
     cfg = ctx.load_config()
     matched = next((p for p in cfg["presets"] if p["name"] == preset_name), None)
@@ -134,7 +143,7 @@ def submit_jobs():
         return jsonify({"error": "No URLs provided for a preset that requires {url}"}), 400
 
     try:
-        new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd)
+        new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd, no_time_limit)
     except UnsafeInputError as e:
         return jsonify({"error": str(e)}), 400
     jobs.queue_jobs(ctx, new_jobs)

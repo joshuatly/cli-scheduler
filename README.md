@@ -57,6 +57,7 @@ Click "New Job" or "Submit Job".
 *   **Select Preset**: Choose a pre-configured command.
 *   **Input**: Enter arguments (e.g., URLs), one per line. The `{url}` placeholder in the preset will be replaced by each line.
 *   **Custom Command**: Select "Custom Command" to type a full shell command (e.g., `ping 8.8.8.8`).
+*   **No time limit**: Jobs are stopped after one hour, so that a stuck command cannot hold up the queue forever. Tick this for jobs that need longer. See [Time limit](#time-limit).
 
 ### 3. Manage Presets
 Click "Presets" in the navigation bar.
@@ -84,6 +85,7 @@ Open the New Job form with fields pre-populated:
 | `preset` | Name of the preset to select (must match exactly) |
 | `urls` | Input arguments, newline-separated (`%0A` URL-encoded) |
 | `cwd` | Working directory to pre-fill |
+| `no_time_limit` | `1` ticks "No time limit" |
 
 **Example:**
 ```
@@ -106,6 +108,7 @@ Add `autoqueue=1` to bypass the form entirely — jobs are created and queued im
 | `preset` | Yes | Name of an existing preset |
 | `urls` | If the preset uses `{url}` | Newline-separated input args; one job created per line |
 | `cwd` | No | Working directory; defaults to the preset's own, or the home directory if it has none |
+| `no_time_limit` | No | `1` lets the jobs run longer than the time limit |
 
 **Example:**
 ```
@@ -116,7 +119,7 @@ If `urls` contains multiple lines, one job is queued per line. If `urls` is omit
 
 #### Retry / Edit a Past Job
 
-From any job detail page, click **Edit** to open the New Job form pre-filled with that job's original preset, working directory, and input arguments:
+From any job detail page, click **Edit** to open the New Job form pre-filled with that job's original preset, working directory, input arguments and "No time limit" choice:
 
 ```
 /submit?retry_job_id=<job_id>
@@ -130,6 +133,8 @@ Jobs, presets and statistics are also available through a JSON API. It queues jo
 curl -X POST http://localhost:5000/api/jobs -H 'Content-Type: application/json' \
   -d '{"preset": "Echo Test", "urls": ["https://example.com"]}'
 ```
+
+`cwd` and `"no_time_limit": true` are optional. Without them, a job runs in the preset's working directory and is subject to the time limit.
 
 ### 6. Chrome Extension
 
@@ -162,9 +167,18 @@ The application stores configuration and data in standard system locations:
 | `log_dir` * | `logs` in the data folder | Folder for job output |
 | `retention_max_jobs` | no limit | Keep only this many finished, failed or cancelled jobs |
 | `retention_max_age_days` | no limit | Delete finished, failed or cancelled jobs older than this |
+| `job_time_limit_minutes` | `60` | Stop jobs that run longer than this; `null` or `0` for no limit. See below |
 | `footer_text` | empty | Text at the bottom of every page |
 
 Old jobs and their logs are removed once an hour. Their numbers stay in the statistics.
+
+### Time limit
+
+A job that runs longer than `job_time_limit_minutes` is stopped and marked as failed, its log says why, and the next job starts. Waiting in the queue does not count. The limit also applies if the setting is missing, as in a `config.json` from an older version. A changed value applies to jobs that start afterwards.
+
+To let single jobs run longer, use "No time limit" on the New Job page, or `no_time_limit` in a link or API request. The browser extension has no such option, so raise the limit if you use it for long downloads.
+
+Like Cancel, the limit can only stop a command started with `sudo` if the scheduler itself runs as root.
 
 ### Files
 *   `jobs.json` / `jobs.db`: Job history (depending on `storage_type`).

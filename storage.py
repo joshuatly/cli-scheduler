@@ -107,9 +107,13 @@ class SqliteJobStore(JobStore):
                     end_time TEXT,
                     exit_code INTEGER,
                     cwd TEXT,
-                    log_file TEXT
+                    log_file TEXT,
+                    no_time_limit INTEGER
                 )
             ''')
+            columns = [row[1] for row in conn.execute('PRAGMA table_info(jobs)')]
+            if 'no_time_limit' not in columns:  # a database from an older version
+                conn.execute('ALTER TABLE jobs ADD COLUMN no_time_limit INTEGER')
             conn.commit()
         finally:
             conn.close()
@@ -126,7 +130,8 @@ class SqliteJobStore(JobStore):
             "end_time": row[7],
             "exit_code": row[8],
             "cwd": row[9],
-            "log_file": row[10]
+            "log_file": row[10],
+            "no_time_limit": bool(row[11])
         }
 
     def get_all_jobs(self) -> List[Dict[str, Any]]:
@@ -153,8 +158,8 @@ class SqliteJobStore(JobStore):
         conn = self._get_conn()
         try:
             conn.executemany('''
-                INSERT INTO jobs (id, command, preset, input_arg, status, created_at, start_time, end_time, exit_code, cwd, log_file)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO jobs (id, command, preset, input_arg, status, created_at, start_time, end_time, exit_code, cwd, log_file, no_time_limit)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', [(
                 job['id'],
                 job['command'],
@@ -166,7 +171,8 @@ class SqliteJobStore(JobStore):
                 job.get('end_time'),
                 job.get('exit_code'),
                 job.get('cwd'),
-                job.get('log_file')
+                job.get('log_file'),
+                bool(job.get('no_time_limit'))
             ) for job in jobs])
             conn.commit()
         finally:

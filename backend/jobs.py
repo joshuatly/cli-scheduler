@@ -6,9 +6,9 @@ from datetime import datetime
 from backend.command import render_command
 
 
-def build_jobs(preset_name, preset_cmd, urls, cwd):
+def build_jobs(preset_name, preset_cmd, urls, cwd, no_time_limit=False):
     """Return one new job per input line. Raises UnsafeInputError before any is stored."""
-    return [_build_job(preset_name, preset_cmd, url, cwd) for url in urls]
+    return [_build_job(preset_name, preset_cmd, url, cwd, no_time_limit) for url in urls]
 
 
 def queue_jobs(ctx, jobs):
@@ -45,7 +45,7 @@ def read_log(ctx, job):
         return f.read()
 
 
-def _build_job(preset_name, preset_cmd, url, cwd):
+def _build_job(preset_name, preset_cmd, url, cwd, no_time_limit):
     job_id = str(uuid.uuid4())
     return {
         "id": job_id,
@@ -56,4 +56,5 @@ def _build_job(preset_name, preset_cmd, url, cwd):
         "created_at": datetime.now().isoformat(),
         "cwd": cwd,
         "log_file": f"{job_id}.log",
+        "no_time_limit": no_time_limit,
     }

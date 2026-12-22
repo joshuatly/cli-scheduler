@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 
 import psutil
 
+from backend.config_loader import time_limit_minutes
+
 ACTIVE_STATUSES = ("queued", "running")
 
 
@@ -100,6 +102,12 @@ class JobRunner:
         except Exception as e:
             print(f"Error killing job {job_id}: {e}")
 
+    def _time_out(self, job_id, process, timed_out):
+        """Stop a job that reached the time limit. Runs in the job's timer thread."""
+        if process.poll() is None:
+            timed_out.set()
+            self._stop_process(job_id)
+
     def _update_status(self, job_id, status, exit_code=None):
         updates = {"status": status}
         if exit_code is not None:
@@ -151,6 +159,10 @@ class JobRunner:
                 env.pop("VIRTUAL_ENV", None)
                 env.setdefault("HOSTNAME", platform.node())
 
+                limit = None
+                if not job.get("no_time_limit"):
+                    limit = time_limit_minutes(self.ctx.load_config())
+
                 process = subprocess.Popen(
                     job["command"],
                     shell=True,
@@ -165,12 +177,30 @@ class JobRunner:
                     # The request came before there was a process for it to stop.
                     self._stop_process(job_id)
 
+                timed_out = threading.Event()
+                timer = None
+                if limit:
+                    timer = threading.Timer(
+                        min(limit * 60, threading.TIMEOUT_MAX),
+                        self._time_out, (job_id, process, timed_out),
+                    )
+                    timer.start()
+
                 process.wait()
+                if timer:
+                    timer.cancel()
 
                 final = "finished" if process.returncode == 0 else "failed"
                 with self._status_lock:
                     if self._is_cancelled(job_id):
                         final = "cancelled"
+                    elif timed_out.is_set():
+                        final = "failed"
+                        log_file.write(
+                            f"\n\n[System] Stopped: the job reached the time limit of {limit:g} min. "
+                            'To let it finish, click Edit and tick "No time limit".'
+                        )
+                        log_file.flush()
                     self._update_status(job_id, final, process.returncode)
                 self._record_stats(job_id)
         except Exception as e:

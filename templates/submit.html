@@ -46,6 +46,16 @@
             </small>
         </div>
 
+        {% if time_limit %}
+        <div class="form-group">
+            <label class="checkbox">
+                <input type="checkbox" name="no_time_limit" value="1" {% if default_values.no_time_limit %}checked{% endif %}>
+                No time limit
+            </label>
+            <small class="hint">Otherwise each job is stopped after {{ '%g' % time_limit }} min.</small>
+        </div>
+        {% endif %}
+
         <div class="actions" style="justify-content: flex-end;">
             <a href="{{ url_for('views.index') }}" class="btn btn-ghost">Cancel</a>
             <button type="submit" class="btn">Queue Jobs</button>

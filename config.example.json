@@ -9,6 +9,7 @@
     "footer_text": "CLI Scheduler - default footer",
     "retention_max_jobs": 1000,
     "retention_max_age_days": 90,
+    "job_time_limit_minutes": 60,
     "presets": [
         {
             "name": "Echo Test",

@@ -8,6 +8,7 @@ import os
 
 from backend import job_list, jobs
 from backend.command import UnsafeInputError
+from backend.config_loader import time_limit_minutes
 from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
 
@@ -41,6 +42,7 @@ def submit():
         presets=cfg["presets"],
         default_values=_prefill_values(ctx),
         default_cwd=os.path.expanduser("~"),
+        time_limit=time_limit_minutes(cfg),
     )
 
 
@@ -168,6 +170,11 @@ def cancel_job(job_id):
 
 # --- Helpers ---
 
+def _is_set(values, name):
+    """Whether a checkbox was ticked, or its value given in a link."""
+    return values.get(name, "").lower() in ("1", "true", "on")
+
+
 def _handle_submit_post(cfg, ctx):
     preset_name = request.form.get("preset")
     raw_urls = request.form.get("urls") or ""
@@ -188,7 +195,7 @@ def _handle_submit_post(cfg, ctx):
     if not urls and "{url}" not in preset_cmd:
         urls = [""]
 
-    return _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd)
+    return _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd, _is_set(request.form, "no_time_limit"))
 
 
 def _handle_autoqueue(cfg, ctx):
@@ -205,14 +212,14 @@ def _handle_autoqueue(cfg, ctx):
     if not urls and "{url}" not in preset_cmd:
         urls = [""]
 
-    return _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd)
+    return _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd, _is_set(request.args, "no_time_limit"))
 
 
-def _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd):
+def _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd, no_time_limit):
     if not urls:
         return "Nothing queued: the command needs at least one line of input for {url}", 400
     try:
-        new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd)
+        new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd, no_time_limit)
     except UnsafeInputError as e:
         return str(e), 400
     jobs.queue_jobs(ctx, new_jobs)
@@ -226,6 +233,7 @@ def _prefill_values(ctx):
         "keep_cwd": False,  # if set, the page doesn't replace cwd with the preset's
         "urls": "",
         "custom_command": "",
+        "no_time_limit": False,
     }
 
     job_id = request.args.get("retry_job_id")
@@ -240,10 +248,12 @@ def _prefill_values(ctx):
             if job.get("cwd"):
                 default_values.update(cwd=job["cwd"], keep_cwd=True)
             default_values["urls"] = job.get("input_arg", "")
+            default_values["no_time_limit"] = bool(job.get("no_time_limit"))
         return default_values
 
     default_values["preset"] = request.args.get("preset", "")
     if request.args.get("cwd"):
         default_values.update(cwd=request.args["cwd"], keep_cwd=True)
     default_values["urls"] = request.args.get("urls", "")
+    default_values["no_time_limit"] = _is_set(request.args, "no_time_limit")
     return default_values
