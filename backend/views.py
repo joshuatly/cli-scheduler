@@ -171,7 +171,7 @@ def cancel_job(job_id):
 def _handle_submit_post(cfg, ctx):
     preset_name = request.form.get("preset")
     raw_urls = request.form.get("urls") or ""
-    cwd = request.form.get("cwd", os.path.expanduser("~"))
+    cwd = request.form.get("cwd") or os.path.expanduser("~")
 
     if preset_name == "custom":
         preset_cmd = request.form.get("custom_command")
@@ -193,7 +193,7 @@ def _handle_submit_post(cfg, ctx):
 
 def _handle_autoqueue(cfg, ctx):
     preset_name = request.args.get("preset")
-    cwd = request.args.get("cwd", os.path.expanduser("~"))
+    cwd = request.args.get("cwd") or os.path.expanduser("~")
     raw_urls = request.args.get("urls", "")
 
     preset_cmd = next(
@@ -210,6 +210,8 @@ def _handle_autoqueue(cfg, ctx):
 
 
 def _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd):
+    if not urls:
+        return "Nothing queued: the command needs at least one line of input for {url}", 400
     try:
         new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd)
     except UnsafeInputError as e:
@@ -222,6 +224,7 @@ def _prefill_values(ctx):
     default_values = {
         "preset": "",
         "cwd": os.path.expanduser("~"),
+        "keep_cwd": False,  # if set, the page doesn't replace cwd with the preset's
         "urls": "",
         "custom_command": "",
     }
@@ -235,11 +238,13 @@ def _prefill_values(ctx):
                 default_values["custom_command"] = job.get("command")
             else:
                 default_values["preset"] = job.get("preset", "")
-            default_values["cwd"] = job.get("cwd", os.path.expanduser("~"))
+            if job.get("cwd"):
+                default_values.update(cwd=job["cwd"], keep_cwd=True)
             default_values["urls"] = job.get("input_arg", "")
         return default_values
 
     default_values["preset"] = request.args.get("preset", "")
-    default_values["cwd"] = request.args.get("cwd", os.path.expanduser("~"))
+    if request.args.get("cwd"):
+        default_values.update(cwd=request.args["cwd"], keep_cwd=True)
     default_values["urls"] = request.args.get("urls", "")
     return default_values

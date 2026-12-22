@@ -2,7 +2,7 @@
 
 {% block title %}New Job - CLI Scheduler{% endblock %}
 
-{% block body_attrs %} data-default-cwd="{{ default_cwd }}"{% endblock %}
+{% block body_attrs %} data-default-cwd="{{ default_cwd }}"{% if default_values.keep_cwd %} data-keep-cwd{% endif %}{% endblock %}
 
 {% block content %}
 <div class="card" style="max-width: 800px; margin: 0 auto;">
