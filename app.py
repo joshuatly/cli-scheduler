@@ -133,10 +133,23 @@ def update_job_status(job_id, status, exit_code=None):
 
 
 # --- Bootstrap ---
-runner.init_from_storage()
-_ctx.stats.rebuild_from_jobs(STORAGE.get_all_jobs())
-runner.start()
-sweeper.start()
+
+def _is_reloader_parent():
+    """True in the outer of the two processes that `python app.py` creates.
+
+    With debug=True, Werkzeug runs this file twice: an outer process that only
+    restarts the server when code changes, and an inner one (marked with
+    WERKZEUG_RUN_MAIN) that serves requests. A worker in both would run every
+    queued job twice.
+    """
+    return __name__ == "__main__" and os.environ.get("WERKZEUG_RUN_MAIN") != "true"
+
+
+if not _is_reloader_parent():
+    runner.init_from_storage()
+    _ctx.stats.rebuild_from_jobs(STORAGE.get_all_jobs())
+    runner.start()
+    sweeper.start()
 
 
 if __name__ == "__main__":
