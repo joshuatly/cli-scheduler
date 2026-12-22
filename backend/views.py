@@ -5,7 +5,6 @@ API. Form POSTs stay server-rendered so non-JS clients and the existing test
 suite keep working.
 """
 import os
-from datetime import datetime
 
 from backend import job_list, jobs
 from backend.command import UnsafeInputError
@@ -159,19 +158,11 @@ def rerun_job(job_id):
 @bp.route("/job/<job_id>/cancel", methods=["POST"])
 def cancel_job(job_id):
     ctx = _ctx()
-    job = ctx.storage.get_job(job_id)
-    if not job:
+    if not ctx.storage.get_job(job_id):
         return "Job not found", 404
 
-    status = job.get("status")
-    if status in ("finished", "failed", "cancelled"):
+    if not ctx.runner.cancel_job(job_id):
         return "Job already finished", 400
-
-    ctx.storage.update_job(
-        job_id, {"status": "cancelled", "end_time": datetime.now().isoformat()}
-    )
-    if status == "running":
-        ctx.runner.cancel(job_id)
     return redirect(url_for("views.job_details", job_id=job_id))
 
 

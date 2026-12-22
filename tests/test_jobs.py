@@ -1,10 +1,12 @@
 """Cancelling, rerunning and reading jobs, through both the HTML pages and the JSON API."""
 import os
+import threading
 import time
 
 import pytest
 
 import app
+from backend import worker
 
 posix_only = pytest.mark.skipif(os.name == "nt", reason="uses POSIX shell commands")
 
@@ -82,8 +84,58 @@ def test_cancel_running_job_stops_it(client, mock_env):
     _wait_until_idle()
     job = app.STORAGE.get_job("run")
     assert job["status"] == "cancelled"
+    assert job["exit_code"] != 0
     time.sleep(2)
     assert not os.path.exists(marker)
+
+
+def _cancel_from_another_request(client, job_id):
+    """Send a cancel request and give it time to act, or to block on the worker."""
+    request = threading.Thread(target=client.post, args=(f"/api/jobs/{job_id}/cancel",))
+    request.start()
+    request.join(0.3)
+
+
+@posix_only
+def test_cancel_while_worker_picks_the_job_up(client, mock_env, monkeypatch):
+    """The request lands after the worker read "queued" but before it wrote "running"."""
+    update_job = app.STORAGE.update_job
+
+    def update(job_id, updates):
+        if updates.get("status") == "running":
+            _cancel_from_another_request(app.app.test_client(), job_id)
+        update_job(job_id, updates)
+
+    monkeypatch.setattr(app.STORAGE, "update_job", update)
+    _add("j", command="sleep 8")
+    started = time.time()
+    app.runner.submit("j")
+
+    _wait("j", "running", "cancelled")
+    _wait_until_idle()
+    job = app.STORAGE.get_job("j")
+    assert job["status"] == "cancelled"
+    assert time.time() - started < 6
+
+
+@posix_only
+def test_cancel_just_before_the_process_starts(client, mock_env, monkeypatch):
+    popen = worker.subprocess.Popen
+
+    def start(*args, **kwargs):
+        monkeypatch.setattr(worker.subprocess, "Popen", popen)
+        _cancel_from_another_request(app.app.test_client(), "j")
+        return popen(*args, **kwargs)
+
+    monkeypatch.setattr(worker.subprocess, "Popen", start)
+    _add("j", command="sleep 8")
+    started = time.time()
+    app.runner.submit("j")
+
+    _wait("j", "cancelled")
+    _wait_until_idle()
+    assert app.STORAGE.get_job("j")["status"] == "cancelled"
+    assert time.time() - started < 6
 
 
 # --- Rerun ---

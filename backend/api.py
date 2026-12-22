@@ -4,7 +4,6 @@ All state-changing endpoints return JSON so the frontend can update in place
 without full page reloads.
 """
 import os
-from datetime import datetime
 
 from backend import job_list, jobs
 from backend.command import UnsafeInputError
@@ -175,18 +174,13 @@ def cancel_job(job_id):
         schema: {$ref: '#/definitions/Error'}
     """
     ctx = _ctx()
-    job = ctx.storage.get_job(job_id)
-    if not job:
+    if not ctx.storage.get_job(job_id):
         return jsonify({"error": "Job not found"}), 404
 
-    status = job.get("status")
-    if status in ("finished", "failed", "cancelled"):
+    job = ctx.runner.cancel_job(job_id)
+    if not job:
         return jsonify({"error": "Job already finished"}), 400
-
-    ctx.storage.update_job(job_id, {"status": "cancelled", "end_time": datetime.now().isoformat()})
-    if status == "running":
-        ctx.runner.cancel(job_id)
-    return jsonify(ctx.storage.get_job(job_id))
+    return jsonify(job)
 
 
 @bp.route("/jobs/<job_id>/rerun", methods=["POST"])

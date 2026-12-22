@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 
 import psutil
 
+ACTIVE_STATUSES = ("queued", "running")
+
 
 class JobRunner:
     """Background worker that consumes a job queue and runs shell commands.
@@ -21,6 +23,9 @@ class JobRunner:
         self.job_queue = queue.Queue()
         self._process_lock = threading.Lock()
         self._running = {}  # job_id -> Popen
+        # Held while a status is checked and then changed, so that a cancel request
+        # and the worker can't overwrite each other's update.
+        self._status_lock = threading.Lock()
         self._thread = None
 
     def submit(self, job_id):
@@ -46,7 +51,22 @@ class JobRunner:
                     with open(log_path, "a") as f:
                         f.write("\n\n[System] Job interrupted by server restart.")
 
-    def cancel(self, job_id):
+    def cancel_job(self, job_id):
+        """Mark a queued or running job as cancelled and stop it if it has started.
+
+        Returns the updated job, or None if there was nothing left to cancel.
+        """
+        with self._status_lock:
+            job = self.ctx.storage.get_job(job_id)
+            if not job or job.get("status") not in ACTIVE_STATUSES:
+                return None
+            self.ctx.storage.update_job(
+                job_id, {"status": "cancelled", "end_time": datetime.now().isoformat()}
+            )
+        self._stop_process(job_id)
+        return self.ctx.storage.get_job(job_id)
+
+    def _stop_process(self, job_id):
         """Terminate a running job's process tree. Safe to call when not running."""
         with self._process_lock:
             process = self._running.get(job_id)
@@ -64,12 +84,18 @@ class JobRunner:
                 parent.terminate()
             except psutil.NoSuchProcess:
                 pass
-            _, alive = psutil.wait_procs(children + [parent], timeout=3)
+            _, alive = psutil.wait_procs(children, timeout=3)
             for p in alive:
                 try:
                     p.kill()
                 except psutil.NoSuchProcess:
                     pass
+            # Not via psutil: if it collects the shell's exit status before the
+            # worker does, Popen reports the cancelled job as exit code 0.
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
         except psutil.NoSuchProcess:
             pass
         except Exception as e:
@@ -85,6 +111,10 @@ class JobRunner:
             updates["end_time"] = datetime.now().isoformat()
         self.ctx.storage.update_job(job_id, updates)
 
+    def _is_cancelled(self, job_id):
+        job = self.ctx.storage.get_job(job_id)
+        return bool(job) and job.get("status") == "cancelled"
+
     def _run(self):
         while True:
             try:
@@ -92,13 +122,13 @@ class JobRunner:
                 if job_id is None:
                     break
 
-                job = self.ctx.storage.get_job(job_id)
-                if not job or job["status"] not in ("queued", "running"):
-                    self.job_queue.task_done()
-                    continue
-
-                self._update_status(job_id, "running")
-                self._execute(job)
+                with self._status_lock:
+                    job = self.ctx.storage.get_job(job_id)
+                    active = job and job["status"] in ACTIVE_STATUSES
+                    if active:
+                        self._update_status(job_id, "running")
+                if active:
+                    self._execute(job)
                 self.job_queue.task_done()
             except Exception as e:
                 print(f"Worker thread error: {e}")
@@ -123,14 +153,17 @@ class JobRunner:
                 )
                 with self._process_lock:
                     self._running[job_id] = process
+                if self._is_cancelled(job_id):
+                    # The request came before there was a process for it to stop.
+                    self._stop_process(job_id)
 
                 process.wait()
 
                 final = "finished" if process.returncode == 0 else "failed"
-                current = self.ctx.storage.get_job(job_id)
-                if current and current.get("status") == "cancelled":
-                    final = "cancelled"
-                self._update_status(job_id, final, process.returncode)
+                with self._status_lock:
+                    if self._is_cancelled(job_id):
+                        final = "cancelled"
+                    self._update_status(job_id, final, process.returncode)
                 if getattr(self.ctx, 'stats', None):
                     finished_job = self.ctx.storage.get_job(job_id)
                     if finished_job:
