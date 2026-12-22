@@ -228,7 +228,7 @@ def test_database_from_before_the_time_limit(tmp_path):
     assert store.get_job("old") == {
         "id": "old", "command": "x", "preset": "p", "input_arg": "a", "status": "finished", "created_at": "c",
         "start_time": "s", "end_time": "e", "exit_code": 0, "cwd": "/", "log_file": "old.log",
-        "no_time_limit": False,
+        "no_time_limit": False, "rerun_of": None, "duplicate_of": None,
     }
     assert store.get_job("new")["no_time_limit"] is True
 

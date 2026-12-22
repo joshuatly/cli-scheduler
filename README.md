@@ -49,6 +49,8 @@ Restart while no job is running: a job that is running at that moment is marked 
 The home page shows a list of all jobs.
 *   **Status**: Color-coded badges.
 *   **Logs**: Click "View" to see the full output of any job.
+*   **Rerun failed jobs**: Click "Rerun" below "View", or tick several failed jobs and click "Rerun selected". The selection is kept when you turn pages. A failed job that was rerun links to the new job and shows its status; the new job is marked as a rerun.
+*   **Duplicates**: See [Duplicate links](#duplicate-links).
 *   **Auto-Refresh**: The dashboard updates every 3 seconds while a job on the page is queued or running, otherwise every 6 seconds.
 *   **Keyboard**: `←` / `→` go to the previous / next page. On a job page they open the previous (newer) / next (older) job, staying within the status filter you opened it from.
 
@@ -58,6 +60,14 @@ Click "New Job" or "Submit Job".
 *   **Input**: Enter arguments (e.g., URLs), one per line. The `{url}` placeholder in the preset will be replaced by each line.
 *   **Custom Command**: Select "Custom Command" to type a full shell command (e.g., `ping 8.8.8.8`).
 *   **No time limit**: Jobs are stopped after one hour, so that a stuck command cannot hold up the queue forever. Tick this for jobs that need longer. See [Time limit](#time-limit).
+
+#### Duplicate links
+
+If a link was already submitted with the same command and working directory, the new job is not queued. It is listed as **Unconfirmed**, with a link to the earlier job, and runs only after you click "Confirm". "Cancel" discards it. This applies however the job was submitted: form, link, API, browser extension or "Rerun".
+
+*   If the last run of the link failed or was cancelled, it is queued without asking.
+*   Jobs without input, such as a backup command, are never held.
+*   Only jobs still in the list are compared. Once an old job is removed (see `retention_max_jobs` and `retention_max_age_days`), its link counts as new. Unconfirmed jobs are removed under the same settings.
 
 ### 3. Manage Presets
 Click "Presets" in the navigation bar.
@@ -96,7 +106,7 @@ The form opens pre-filled but the user still reviews and submits manually.
 
 #### Auto-queue (Headless Submission)
 
-Add `autoqueue=1` to bypass the form entirely — jobs are created and queued immediately, then the browser redirects to the dashboard.
+Add `autoqueue=1` to bypass the form entirely — jobs are created and queued immediately ([duplicates](#duplicate-links) wait for confirmation), then the browser redirects to the dashboard.
 
 ```
 /submit?autoqueue=1&preset=<preset_name>&urls=<url1>%0A<url2>&cwd=<path>
@@ -136,6 +146,8 @@ curl -X POST http://localhost:5000/api/jobs -H 'Content-Type: application/json' 
 
 `cwd` and `"no_time_limit": true` are optional. Without them, a job runs in the preset's working directory and is subject to the time limit.
 
+A job in the response with `"status": "unconfirmed"` is a [duplicate](#duplicate-links) and has not been queued. To run it, send `POST /api/jobs/<id>/confirm`. `POST /api/jobs/rerun` with `{"ids": [...]}` reruns several jobs.
+
 ### 6. Chrome Extension
 
 `browser-extension/` contains a Chrome extension that adds **Send link / Send page to CLI Scheduler** to the right-click menu, with presets chosen by domain. See [browser-extension/README.md](browser-extension/README.md) for install and release steps.
@@ -165,8 +177,8 @@ The application stores configuration and data in standard system locations:
 | `storage_type` * | `"json"` | `"json"` or `"sqlite"` |
 | `db_path` * | `jobs.json` / `jobs.db` in the data folder | Job history file. Use a different file for each `storage_type` |
 | `log_dir` * | `logs` in the data folder | Folder for job output |
-| `retention_max_jobs` | no limit | Keep only this many finished, failed or cancelled jobs |
-| `retention_max_age_days` | no limit | Delete finished, failed or cancelled jobs older than this |
+| `retention_max_jobs` | no limit | Keep only this many finished, failed, cancelled or unconfirmed jobs |
+| `retention_max_age_days` | no limit | Delete finished, failed, cancelled or unconfirmed jobs older than this |
 | `job_time_limit_minutes` | `60` | Stop jobs that run longer than this; `null` or `0` for no limit. See below |
 | `footer_text` | empty | Text at the bottom of every page |
 

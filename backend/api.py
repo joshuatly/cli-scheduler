@@ -43,7 +43,7 @@ def list_jobs():
       - name: status
         in: query
         type: string
-        enum: [queued, running, finished, failed, cancelled]
+        enum: [queued, running, finished, failed, cancelled, unconfirmed]
     responses:
       200:
         description: Paginated job list
@@ -52,6 +52,8 @@ def list_jobs():
           properties:
             jobs:
               type: array
+              description: >
+                Each job also has latest_rerun, the id and status of its newest rerun, or null
               items: {$ref: '#/definitions/Job'}
             page: {type: integer}
             per_page: {type: integer}
@@ -82,6 +84,8 @@ def list_jobs():
 @bp.route("/jobs", methods=["POST"])
 def submit_jobs():
     """Submit one or more jobs using a saved preset.
+    A job is created with status "unconfirmed", and does not run until it is confirmed,
+    if the last job with the same input, command and folder is queued, running or finished.
     ---
     tags: [Jobs]
     parameters:
@@ -174,7 +178,7 @@ def get_job(job_id):
 
 @bp.route("/jobs/<job_id>/cancel", methods=["POST"])
 def cancel_job(job_id):
-    """Cancel a queued or running job.
+    """Cancel a queued, running or unconfirmed job.
     ---
     tags: [Jobs]
     parameters:
@@ -203,6 +207,7 @@ def cancel_job(job_id):
 @bp.route("/jobs/<job_id>/rerun", methods=["POST"])
 def rerun_job(job_id):
     """Create a new copy of a job and queue it.
+    The copy is "unconfirmed" if the same input has since been queued or has finished.
     ---
     tags: [Jobs]
     parameters:
@@ -220,7 +225,80 @@ def rerun_job(job_id):
     if not original:
         return jsonify({"error": "Job not found"}), 404
 
-    return jsonify(jobs.rerun(ctx, original)), 201
+    return jsonify(jobs.rerun(ctx, [original])[0]), 201
+
+
+@bp.route("/jobs/rerun", methods=["POST"])
+def rerun_jobs():
+    """Create new copies of several jobs and queue them, oldest first.
+    Ids that no longer exist are skipped. Copies can be "unconfirmed", as with a single rerun.
+    ---
+    tags: [Jobs]
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required: [ids]
+          properties:
+            ids:
+              type: array
+              items: {type: string}
+    responses:
+      201:
+        description: New jobs
+        schema:
+          type: object
+          properties:
+            jobs:
+              type: array
+              items: {$ref: '#/definitions/Job'}
+      400:
+        description: Bad request
+        schema: {$ref: '#/definitions/Error'}
+      404:
+        description: None of the jobs exist
+        schema: {$ref: '#/definitions/Error'}
+    """
+    ctx = _ctx()
+    ids = _json_object().get("ids")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        return jsonify({"error": "'ids' must be a list of job ids"}), 400
+
+    wanted = set(ids)
+    originals = [j for j in ctx.storage.get_all_jobs() if j["id"] in wanted]
+    if not originals:
+        return jsonify({"error": "Jobs not found"}), 404
+    return jsonify({"jobs": jobs.rerun(ctx, originals)}), 201
+
+
+@bp.route("/jobs/<job_id>/confirm", methods=["POST"])
+def confirm_job(job_id):
+    """Queue a job that was held as a duplicate.
+    ---
+    tags: [Jobs]
+    parameters:
+      - {name: job_id, in: path, type: string, required: true}
+    responses:
+      200:
+        description: Queued
+        schema: {$ref: '#/definitions/Job'}
+      400:
+        description: Job is not waiting for confirmation
+        schema: {$ref: '#/definitions/Error'}
+      404:
+        description: Not found
+        schema: {$ref: '#/definitions/Error'}
+    """
+    ctx = _ctx()
+    if not ctx.storage.get_job(job_id):
+        return jsonify({"error": "Job not found"}), 404
+
+    job = ctx.runner.confirm_job(job_id)
+    if not job:
+        return jsonify({"error": "Job is not waiting for confirmation"}), 400
+    return jsonify(job)
 
 
 @bp.route("/jobs/<job_id>/log", methods=["GET"])

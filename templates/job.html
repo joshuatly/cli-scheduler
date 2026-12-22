@@ -25,13 +25,27 @@
             <h2 style="margin-top: 0;">{{ job.preset }}</h2>
             <div class="text-secondary" style="margin-bottom: 0.5rem;">ID: {{ job.id }}</div>
             <div data-field="status"><span class="status {{ job.status }}">{{ job.status }}</span></div>
+            {% if latest_rerun %}
+            <div><a href="{{ url_for('views.job_details', job_id=latest_rerun.id) }}">↻ Rerun: {{ latest_rerun.status }}</a></div>
+            {% endif %}
+            {% if job.rerun_of %}
+            <div><a href="{{ url_for('views.job_details', job_id=job.rerun_of) }}">↻ Rerun of earlier job</a></div>
+            {% endif %}
+            {% if job.status == 'unconfirmed' %}
+            <div data-field="duplicate">Not queued: this is the same as
+                <a href="{{ url_for('views.job_details', job_id=job.duplicate_of) }}">an earlier job</a>.
+                Confirm to run it again.</div>
+            {% endif %}
         </div>
 
         <div class="actions" data-field="actions">
+            <button type="button" class="btn" data-action="confirm"
+                {% if job.status != 'unconfirmed' %}hidden{% endif %}>Confirm</button>
             <button type="button" class="btn btn-danger" data-action="cancel"
-                {% if job.status not in ['queued', 'running'] %}hidden{% endif %}>Cancel</button>
+                {% if job.status not in ['queued', 'running', 'unconfirmed'] %}hidden{% endif %}>Cancel</button>
             <a href="{{ url_for('views.submit', retry_job_id=job.id) }}" class="btn btn-warning">Edit</a>
-            <button type="button" class="btn" data-action="rerun">Rerun</button>
+            <button type="button" class="btn" data-action="rerun"
+                {% if job.status == 'unconfirmed' %}hidden{% endif %}>Rerun</button>
         </div>
     </div>
 

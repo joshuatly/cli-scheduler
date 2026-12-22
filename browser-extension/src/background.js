@@ -1,5 +1,6 @@
 import {
   SCHEMA_VERSION,
+  describeSent,
   describeTarget,
   effectiveDefault,
   fetchPresets,
@@ -189,10 +190,12 @@ async function send(url, explicit) {
     return notifyError(settings.instances.length > 1 ? `${where}: ${result.error}` : result.error, url);
   }
 
-  flashBadge("✓", "#1a7f37");
-  if (settings.notifyOnSuccess) {
+  const sent = describeSent(result.jobs, where);
+  if (sent.held) flashBadge("?", "#9a6700");
+  else flashBadge("✓", "#1a7f37");
+  if (settings.notifyOnSuccess || sent.held) {
     const job = result.jobs[0];
-    notify(job ? `open:${instance.serverUrl}/job/${job.id}` : "", `Queued with ${where}`, url);
+    notify(job ? `open:${instance.serverUrl}/job/${job.id}` : "", sent.title, url);
   }
 }
 

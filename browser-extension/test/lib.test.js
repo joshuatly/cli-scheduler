@@ -5,6 +5,7 @@ import {
   LEGACY_INSTANCE_ID,
   defaultInstanceName,
   describeFailure,
+  describeSent,
   describeTarget,
   effectiveDefault,
   fetchPresets,
@@ -349,6 +350,14 @@ test("submitJob turns failures into readable errors", async () => {
     throw new TypeError("Failed to fetch");
   };
   assert.match((await submitJob(args, offline)).error, /Could not reach/);
+});
+
+test("describeSent tells a held duplicate from a queued job", () => {
+  assert.deepEqual(describeSent([{ id: "1", status: "queued" }], '"A"'), { held: false, title: 'Queued with "A"' });
+  assert.deepEqual(describeSent([], '"A"'), { held: false, title: 'Queued with "A"' });
+  const held = describeSent([{ id: "1", status: "unconfirmed" }], '"A" on NAS');
+  assert.equal(held.held, true);
+  assert.match(held.title, /Already sent to "A" on NAS.*confirm/);
 });
 
 test("fetchPresets returns names", async () => {

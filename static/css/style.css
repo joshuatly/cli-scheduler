@@ -157,6 +157,26 @@ a:hover {
     pointer-events: none;
 }
 
+/* A button that sits among links and looks like one */
+.btn-link {
+    align-self: flex-start;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+}
+
+.btn-link:hover {
+    text-decoration: underline;
+}
+
+.btn-link:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 /* Cards */
 .card {
     background-color: var(--bg-elev);
@@ -270,6 +290,18 @@ tbody tr:hover {
     background-color: rgba(255, 255, 255, 0.02);
 }
 
+.select-cell {
+    width: 1%;
+    padding-right: 0;
+}
+
+.select-cell input {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    vertical-align: middle;
+}
+
 /* Status badges */
 .status {
     display: inline-block;
@@ -306,6 +338,11 @@ tbody tr:hover {
 .status.cancelled {
     background-color: #64748b;
     color: #fff;
+}
+
+.status.unconfirmed {
+    background-color: var(--warning);
+    color: #000;
 }
 
 @keyframes pulse {

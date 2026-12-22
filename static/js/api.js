@@ -40,6 +40,12 @@ export const api = {
     rerunJob(id) {
         return request('POST', `/api/jobs/${encodeURIComponent(id)}/rerun`);
     },
+    rerunJobs(ids) {
+        return request('POST', '/api/jobs/rerun', { ids });
+    },
+    confirmJob(id) {
+        return request('POST', `/api/jobs/${encodeURIComponent(id)}/confirm`);
+    },
     getJobLog(id) {
         return request('GET', `/api/jobs/${encodeURIComponent(id)}/log`);
     },
