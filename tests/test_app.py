@@ -185,3 +185,11 @@ def test_preset_cwd(client, mock_env):
     
     jobs = app.STORAGE.get_all_jobs()
     assert jobs[0]['cwd'] == '/tmp/custom_cwd'
+
+
+def test_tests_use_a_throwaway_home():
+    """The suite must not read or write the scheduler installed on this machine."""
+    from conftest import TEST_HOME
+
+    for path in (app.CONFIG_FILE, app.STATS_FILE, app.LOGS_DIR, app.JOBS_FILE):
+        assert os.path.realpath(path).startswith(os.path.realpath(TEST_HOME))

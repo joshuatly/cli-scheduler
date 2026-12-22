@@ -1,3 +1,4 @@
+import atexit
 import pytest
 import os
 import shutil
@@ -9,6 +10,14 @@ from threading import Thread
 
 # Add parent directory to path to import app
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+# Importing app reads config, re-queues saved jobs and starts the worker. Point it
+# at an empty home folder first, so tests never touch (or run!) the real jobs of
+# a scheduler installed on this machine.
+TEST_HOME = tempfile.mkdtemp(prefix="cli-scheduler-tests-")
+atexit.register(shutil.rmtree, TEST_HOME, ignore_errors=True)
+for _var in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+    os.environ[_var] = TEST_HOME
 
 import app
 
