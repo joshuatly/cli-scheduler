@@ -30,13 +30,17 @@ def _wait(job_id, *statuses, timeout=10):
     raise AssertionError(f"{job_id} is still {job['status']}")
 
 
-def _wait_until_idle(timeout=10):
-    """Wait until the worker has fully finished its current job."""
+def _wait_until_over(job_id, timeout=20):
+    """Wait until the worker is completely done with a job that it started.
+
+    A final status isn't enough: "cancelled" is stored while the process may still be
+    starting or stopping, and the worker would then write into the next test's storage.
+    The exit code is stored last.
+    """
     deadline = time.time() + timeout
-    while app.runner._running or not app.job_queue.empty():
-        assert time.time() < deadline, "worker is still busy"
+    while app.STORAGE.get_job(job_id)["exit_code"] is None or app.runner._running:
+        assert time.time() < deadline, f"the worker is still busy with {job_id}"
         time.sleep(0.02)
-    time.sleep(0.05)
 
 
 # --- Cancel ---
@@ -81,7 +85,7 @@ def test_cancel_running_job_stops_it(client, mock_env):
 
     assert client.post("/api/jobs/run/cancel").status_code == 200
 
-    _wait_until_idle()
+    _wait_until_over("run")
     job = app.STORAGE.get_job("run")
     assert job["status"] == "cancelled"
     assert job["exit_code"] != 0
@@ -107,13 +111,12 @@ def test_cancel_while_worker_picks_the_job_up(client, mock_env, monkeypatch):
         update_job(job_id, updates)
 
     monkeypatch.setattr(app.STORAGE, "update_job", update)
-    _add("j", command="sleep 8")
+    _add("picked-up", command="sleep 8")
     started = time.time()
-    app.runner.submit("j")
+    app.runner.submit("picked-up")
 
-    _wait("j", "running", "cancelled")
-    _wait_until_idle()
-    job = app.STORAGE.get_job("j")
+    _wait_until_over("picked-up")
+    job = app.STORAGE.get_job("picked-up")
     assert job["status"] == "cancelled"
     assert time.time() - started < 6
 
@@ -124,17 +127,16 @@ def test_cancel_just_before_the_process_starts(client, mock_env, monkeypatch):
 
     def start(*args, **kwargs):
         monkeypatch.setattr(worker.subprocess, "Popen", popen)
-        _cancel_from_another_request(app.app.test_client(), "j")
+        _cancel_from_another_request(app.app.test_client(), "starting")
         return popen(*args, **kwargs)
 
     monkeypatch.setattr(worker.subprocess, "Popen", start)
-    _add("j", command="sleep 8")
+    _add("starting", command="sleep 8")
     started = time.time()
-    app.runner.submit("j")
+    app.runner.submit("starting")
 
-    _wait("j", "cancelled")
-    _wait_until_idle()
-    assert app.STORAGE.get_job("j")["status"] == "cancelled"
+    _wait_until_over("starting")
+    assert app.STORAGE.get_job("starting")["status"] == "cancelled"
     assert time.time() - started < 6
 
 
@@ -189,11 +191,10 @@ def test_stats_problem_does_not_fail_the_job(client, mock_env, monkeypatch):
         raise OSError("stats.json is not writable")
 
     monkeypatch.setattr(app._ctx.stats, "record_job", broken)
-    _add("j", command="echo fine")
-    app.runner.submit("j")
-    _wait("j", "finished", "failed")
-    _wait_until_idle()
-    job = app.STORAGE.get_job("j")
+    _add("no-stats", command="echo fine")
+    app.runner.submit("no-stats")
+    _wait_until_over("no-stats")
+    job = app.STORAGE.get_job("no-stats")
     assert (job["status"], job["exit_code"]) == ("finished", 0)
 
 
