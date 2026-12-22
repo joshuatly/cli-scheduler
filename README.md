@@ -105,7 +105,7 @@ Add `autoqueue=1` to bypass the form entirely — jobs are created and queued im
 | `autoqueue` | Yes | Must be `1` to trigger auto-queue |
 | `preset` | Yes | Name of an existing preset |
 | `urls` | If the preset uses `{url}` | Newline-separated input args; one job created per line |
-| `cwd` | No | Working directory; defaults to the home directory (the preset's own working directory is not used here) |
+| `cwd` | No | Working directory; defaults to the preset's own, or the home directory if it has none |
 
 **Example:**
 ```

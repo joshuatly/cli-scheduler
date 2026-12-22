@@ -46,3 +46,13 @@ def test_blank_working_directory_means_home(client, mock_env, monkeypatch):
     client.post("/submit", data={"preset": "TestPreset", "cwd": "", "urls": "a"})
     client.get("/submit?autoqueue=1&preset=TestPreset&urls=a&cwd=")
     assert [j["cwd"] for j in app.STORAGE.get_all_jobs()] == [HOME, HOME]
+
+
+def test_autoqueue_uses_the_working_directory_of_the_preset(client, mock_env, monkeypatch):
+    monkeypatch.setattr(app.runner, "submit", lambda job_id: None)
+    cfg = app.load_config()
+    cfg["presets"].append({"name": "Videos", "command": "echo {url}", "description": "", "cwd": "/videos"})
+    app.save_config(cfg)
+    for query in ("", "&cwd=", "&cwd=/data"):
+        assert client.get(f"/submit?autoqueue=1&preset=Videos&urls=a{query}").status_code == 302
+    assert [j["cwd"] for j in app.STORAGE.get_all_jobs()] == ["/videos", "/videos", "/data"]

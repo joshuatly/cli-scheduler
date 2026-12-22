@@ -193,14 +193,13 @@ def _handle_submit_post(cfg, ctx):
 
 def _handle_autoqueue(cfg, ctx):
     preset_name = request.args.get("preset")
-    cwd = request.args.get("cwd") or os.path.expanduser("~")
     raw_urls = request.args.get("urls", "")
 
-    preset_cmd = next(
-        (p["command"] for p in cfg["presets"] if p["name"] == preset_name), None
-    )
-    if not preset_cmd:
+    preset = next((p for p in cfg["presets"] if p["name"] == preset_name), None)
+    if not preset or not preset["command"]:
         return "Invalid Preset", 400
+    preset_cmd = preset["command"]
+    cwd = request.args.get("cwd") or preset.get("cwd") or os.path.expanduser("~")
 
     urls = [line.strip() for line in raw_urls.splitlines() if line.strip()]
     if not urls and "{url}" not in preset_cmd:
