@@ -25,6 +25,7 @@ DEFAULT_CONFIG = {
 }
 
 _lock = threading.Lock()
+_announced = set()  # config files already mentioned in the log
 
 
 def load_config(config_file, base_dir=None):
@@ -48,8 +49,12 @@ def load_config(config_file, base_dir=None):
             return dict(DEFAULT_CONFIG)
 
         try:
-            print(f" * Loading config from: {config_file}")
-            return jsonfile.read(config_file, dict)
+            if config_file not in _announced:  # it is read again for every page
+                _announced.add(config_file)
+                print(f" * Loading config from: {config_file}")
+            config = jsonfile.read(config_file, dict)
+            config.setdefault("presets", [])
+            return config
         except Exception as e:
             print(f" ! Cannot read config {config_file} ({e}); using defaults without presets")
             return {
