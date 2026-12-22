@@ -74,7 +74,7 @@ def add_preset():
     return redirect(url_for("views.presets_list"))
 
 
-@bp.route("/presets/edit/<name>", methods=["GET"])
+@bp.route("/presets/edit/<path:name>", methods=["GET"])
 def edit_preset_form(name):
     preset = next((p for p in _ctx().load_config()["presets"] if p["name"] == name), None)
     if not preset:

@@ -51,7 +51,7 @@
                         <div class="actions">
                             <a href="{{ url_for('views.edit_preset_form', name=preset.name) }}">Edit</a>
                             <form action="{{ url_for('views.delete_preset') }}" method="POST"
-                                onsubmit="return confirm('Delete preset {{ preset.name }}?');"
+                                onsubmit='return confirm({{ ("Delete preset " ~ preset.name ~ "?") | tojson }});'
                                 style="display:inline;">
                                 <input type="hidden" name="name" value="{{ preset.name }}">
                                 <button type="submit" class="btn btn-ghost" style="padding: 0.25rem 0.5rem;">Delete</button>

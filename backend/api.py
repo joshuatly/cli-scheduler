@@ -307,7 +307,7 @@ def create_preset():
     return jsonify(preset), 201
 
 
-@bp.route("/presets/<name>", methods=["PUT"])
+@bp.route("/presets/<path:name>", methods=["PUT"])
 def update_preset(name):
     """Update a preset.
     ---
@@ -355,7 +355,7 @@ def update_preset(name):
     return jsonify(preset)
 
 
-@bp.route("/presets/<name>", methods=["DELETE"])
+@bp.route("/presets/<path:name>", methods=["DELETE"])
 def delete_preset(name):
     """Delete a preset.
     ---
