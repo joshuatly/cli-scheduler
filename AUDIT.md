@@ -44,11 +44,12 @@ Each fix has a test that failed before it. The page scripts (4, and ages across 
 | | Start | End |
 |---|---|---|
 | Python tests on Linux | 106 passed, 5 skipped | 199 passed, 5 skipped (Python 3.12 and 3.14; the timing-sensitive ones also under load) |
+| Python tests on Windows | not run | 148 passed, 56 skipped (Python 3.12, in CI) |
 | Original tests on the new code | | 106 passed, 5 skipped |
 | Extension tests | 39 passed | 39 passed (extension unchanged) |
 | mypy errors | 1 | 1 (the same one) |
 
-The 5 skipped tests need Windows. Not verified: Firefox and Safari, a real power loss.
+Tests are skipped where they need the other system. On Windows, stopping a job with Cancel and by the time limit is tested, but not starting the real server or upgrading it. Also not verified: Firefox and Safari, a real power loss.
 
 ---
 
@@ -82,6 +83,7 @@ The 5 skipped tests need Windows. Not verified: Firefox and Safari, a real power
 | `2dc5582` | Cancel button hidden once a job is over | It stayed visible and led to an error. Checked in Chromium |
 | `b512d4e` | Time limit | `tests/test_time_limit.py`, 26 runs under load; Chromium with JSON and SQLite; Ctrl+C with a job running still stops the server at once |
 | `88be417`, `cbdb0c3` | CI for the Python tests | The same steps run from a clean clone; that found a mistake in a new test |
+| `b3f85e6` | Tests cover Windows better | The first Windows run failed on an older test that expected Linux quoting; the app was right |
 | `1580087`, `ffc0514` | Python 3.12 or newer | A folder set up with Python 3.9 moved to 3.12 by itself |
 
 ## Smaller proposals
