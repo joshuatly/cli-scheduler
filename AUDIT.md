@@ -1,6 +1,12 @@
 # Audit report
 
-**Result:** the scheduler had several real reliability bugs, now fixed on `claude/audit-improvements` (from `977876f`, not pushed). I consider the branch safe to merge. Upgrading a running old server with `git pull` kept its jobs and stats, with both JSON and SQLite. Pull while no job is running (see decision 2). Windows is not tested.
+**Result:** the scheduler had several real reliability bugs, which are now fixed. The maintainer's decisions on the open points are implemented too. I consider the branch safe to merge. Upgrading a running old server with `git pull` kept its jobs and stats, with both JSON and SQLite.
+
+## Before you upgrade a host
+
+- **Jobs now stop after one hour** unless "No time limit" is ticked or `job_time_limit_minutes` in `config.json` is changed. This includes jobs from the browser extension, scripts and links. Raise the limit first on hosts with longer jobs.
+- **Pull while no job is running.** The old version still restarts itself on this one `git pull`. Later updates need a manual restart.
+- **Python 3.12 is now the minimum.** With `run.sh` or `run.bat`, uv switches to a suitable version at the next start and downloads it if needed. An installation without uv needs a new `.venv` made with Python 3.12 or newer.
 
 ## Most valuable changes
 
@@ -19,26 +25,30 @@ Each fix has a test that failed before it. The page scripts (4, and ages across 
 - `b381cda`: errors now show a plain 500 page in the browser; the traceback is in the server log.
 - `8c66c13` and `60bc917`: the locking between cancel requests and the worker and the order in which processes are stopped are the subtlest changes.
 - `e14c0a8`: changes how every JSON file is written.
+- `b512d4e`: the time limit, and a new last column in existing SQLite databases. Older versions can still use such a database (tested).
 - `76417b2`: a `{url}` preset submitted without input now answers 400 instead of silently redirecting. Check this if a script of yours relies on the redirect.
 
-## Decisions for you
+## Decisions
 
-1. **Block requests from other websites. Recommended, most important.** The scheduler accepts a form sent by any other website, so a page opened on an allowed computer could run any command. I confirmed this with a simulated request from another site, not in a browser. Reject changes whose `Origin` is another site, but allow the extension. I left it because it changes who may do what, and could affect a reverse proxy.
-2. **Turn off restart-on-code-change by default. Recommended if a service manager runs it.** A `git pull` during a job marks it failed while its command keeps running next to the following job. Updates would then need a manual restart.
-3. **Use the preset's working folder in autoqueue links. Recommended.** The JSON API does; autoqueue uses the home folder, as documented.
-4. **Stop one stuck command from blocking the queue. Recommended.** Commands can wait forever for keyboard input and there is no time limit. Start by giving them no input; add an optional limit later.
-5. **Run the Python tests in CI. Recommended.** Only the extension has CI today.
+| Point | Decision | Result |
+|---|---|---|
+| Block requests from other websites | No, `allowed_ips` is the guardrail | Not changed |
+| Restart on every code change | Manual restart is fine | Off; `FLASK_DEBUG=1` turns it on for development (`ada38e5`) |
+| Preset's working folder in autoqueue links | Yes | Used unless the link has a `cwd` (`cb3fe59`) |
+| Stuck commands block the queue | Global limit of 1 hour, with a checkbox and an optional API flag to override it | `job_time_limit_minutes` and `no_time_limit` (`b512d4e`) |
+| Python tests in CI | Yes | `.github/workflows/tests.yml`: Linux with Python 3.12 and 3.14, Windows with 3.12 (`88be417`) |
+| Python versions | 3.12 as the minimum; no versions past their end of life | Minimum raised from 3.9 (`1580087`, `ffc0514`). Locked package versions are otherwise unchanged |
 
 ## Checks
 
 | | Start | End |
 |---|---|---|
-| Python tests | 106 passed, 5 skipped | 163 passed, 5 skipped (Python 3.13 and 3.9, also under load) |
+| Python tests on Linux | 106 passed, 5 skipped | 199 passed, 5 skipped (Python 3.12 and 3.14; the timing-sensitive ones also under load) |
 | Original tests on the new code | | 106 passed, 5 skipped |
 | Extension tests | 39 passed | 39 passed (extension unchanged) |
-| mypy / pyright errors | 1 / 10 | 1 / 10 (the same ones) |
+| mypy errors | 1 | 1 (the same one) |
 
-Not verified: Windows (the 5 skipped tests need it), Firefox and Safari, a real power loss.
+The 5 skipped tests need Windows. Not verified: Firefox and Safari, a real power loss.
 
 ---
 
@@ -67,9 +77,17 @@ Not verified: Windows (the 5 skipped tests need it), Firefox and Safari, a real 
 | `dc1c35d` | Fixes from my own review | |
 | `d7ecfc7` | One of my new tests was unreliable under load | It failed in 4 of 28 runs with a busy disk. The cause was the test, not the scheduler |
 | `60bc917` | Cancel stops the shell before its current command | Found by that load test. Timings above; then 52 runs without a failure |
+| `ada38e5` | No restart on code changes; footer shows the version that is running | `tests/test_server.py` in both modes. The API's text output is unchanged |
+| `cb3fe59` | Autoqueue uses the preset's working folder | Test |
+| `2dc5582` | Cancel button hidden once a job is over | It stayed visible and led to an error. Checked in Chromium |
+| `b512d4e` | Time limit | `tests/test_time_limit.py`, 26 runs under load; Chromium with JSON and SQLite; Ctrl+C with a job running still stops the server at once |
+| `88be417`, `cbdb0c3` | CI for the Python tests | The same steps run from a clean clone; that found a mistake in a new test |
+| `1580087`, `ffc0514` | Python 3.12 or newer | A folder set up with Python 3.9 moved to 3.12 by itself |
 
 ## Smaller proposals
 
+- **Time limit per preset:** would suit presets for long downloads, above all from the browser extension, which cannot tick the checkbox.
+- **No keyboard input for commands:** one that asks a question would then fail at once instead of waiting for the time limit.
 - **Live log:** the job page downloads the complete log every 2 seconds. Worth an offset parameter if you have logs of many MB. Not measured.
 - **Stats page:** Chart.js comes from a CDN, so the page fails without internet access. Ship the file with the app.
 - **`run.bat`:** should change to its own folder first, for use with Task Scheduler. I couldn't test it.
@@ -86,6 +104,6 @@ Not verified: Windows (the 5 skipped tests need it), Firefox and Safari, a real 
 
 - Shell escaping of `{url}`, HTML escaping in the page scripts, SQL parameters.
 - The browser extension.
-- Dependencies: no known advisories, except pytest 8.4.2, which is only used for tests on Python 3.9.
+- Dependencies: no known advisories. The only one was in a pytest version for Python 3.9, which is gone.
 - Secrets: none in the files or the git history.
 - Speed: pages take about 2.5 ms, a dashboard refresh with 3,000 jobs about 10 ms, startup about 0.2 s.
