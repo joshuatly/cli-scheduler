@@ -1,8 +1,13 @@
 // Client-side formatters for timestamps and durations.
 
+// The API sends times in the server's time zone without saying which one that is.
+// Add it, or a browser in another zone would be off by the difference.
+const SERVER_OFFSET = document.documentElement.dataset.utcOffset || '';
+
 export function parseIso(s) {
     if (!s) return null;
-    const d = new Date(s);
+    const hasZone = /(Z|[+-]\d\d:?\d\d)$/.test(s);
+    const d = new Date(hasZone ? s : s + SERVER_OFFSET);
     return isNaN(d.getTime()) ? null : d;
 }
 

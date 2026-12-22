@@ -44,8 +44,8 @@ def test_submit_job(client, mock_env):
     assert len(jobs) == 1
     assert jobs[0]['preset'] == 'TestPreset'
     assert jobs[0]['input_arg'] == 'input_arg'
-    # Check if {url} was replaced
-    assert jobs[0]['command'] == 'echo input_arg'
+    # Check if {url} was replaced, with the quoting for the shell of this system
+    assert jobs[0]['command'] == ('echo "input_arg"' if os.name == 'nt' else 'echo input_arg')
 
 def test_custom_command(client, mock_env):
     """Test custom command submission"""
@@ -185,3 +185,25 @@ def test_preset_cwd(client, mock_env):
     
     jobs = app.STORAGE.get_all_jobs()
     assert jobs[0]['cwd'] == '/tmp/custom_cwd'
+
+
+def test_tests_use_a_throwaway_home():
+    """The suite must not read or write the scheduler installed on this machine."""
+    from conftest import TEST_HOME
+
+    for path in (app.CONFIG_FILE, app.STATS_FILE, app.LOGS_DIR, app.JOBS_FILE):
+        assert os.path.realpath(path).startswith(os.path.realpath(TEST_HOME))
+
+
+def test_pages_carry_the_server_utc_offset(client, mock_env, monkeypatch):
+    """Stored times are in the server's zone; the browser needs the offset to show ages."""
+    if not hasattr(time, "tzset"):
+        return
+    try:
+        with monkeypatch.context() as m:
+            for tz, offset in (("UTC0", "+00:00"), ("XXX-5:30", "+05:30"), ("XXX8", "-08:00")):
+                m.setenv("TZ", tz)
+                time.tzset()
+                assert f'data-utc-offset="{offset}"' in client.get("/").get_data(as_text=True)
+    finally:
+        time.tzset()

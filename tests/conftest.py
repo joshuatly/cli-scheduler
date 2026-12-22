@@ -1,3 +1,4 @@
+import atexit
 import pytest
 import os
 import shutil
@@ -10,6 +11,14 @@ from threading import Thread
 # Add parent directory to path to import app
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+# Importing app reads config, re-queues saved jobs and starts the worker. Point it
+# at an empty home folder first, so tests never touch (or run!) the real jobs of
+# a scheduler installed on this machine.
+TEST_HOME = tempfile.mkdtemp(prefix="cli-scheduler-tests-")
+atexit.register(shutil.rmtree, TEST_HOME, ignore_errors=True)
+for _var in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+    os.environ[_var] = TEST_HOME
+
 import app
 
 @pytest.fixture
@@ -17,6 +26,15 @@ def client():
     app.app.config['TESTING'] = True
     with app.app.test_client() as client:
         yield client
+
+@pytest.fixture
+def slow_command():
+    """Return a command that prints "started", takes 8 seconds and then creates a file."""
+    def command(created_file):
+        if os.name == "nt":
+            return f'echo started& ping -n 9 127.0.0.1 >NUL & echo x > "{created_file}"'
+        return f"echo started; sleep 8; touch '{created_file}'"
+    return command
 
 @pytest.fixture
 def mock_env(monkeypatch):

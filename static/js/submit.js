@@ -11,13 +11,19 @@ function toggleCustomCommand() {
     const isCustom = presetSelect.value === 'custom';
     customGroup.style.display = isCustom ? 'block' : 'none';
     customInput.required = isCustom;
-
-    if (!isCustom) {
-        const option = presetSelect.options[presetSelect.selectedIndex];
-        const presetCwd = option ? option.getAttribute('data-cwd') : '';
-        cwdInput.value = presetCwd || defaultCwd;
-    }
 }
 
-presetSelect.addEventListener('change', toggleCustomCommand);
+function fillPresetCwd() {
+    if (presetSelect.value === 'custom') return;
+    const option = presetSelect.options[presetSelect.selectedIndex];
+    const presetCwd = option ? option.getAttribute('data-cwd') : '';
+    cwdInput.value = presetCwd || defaultCwd;
+}
+
+presetSelect.addEventListener('change', () => {
+    toggleCustomCommand();
+    fillPresetCwd();
+});
 toggleCustomCommand();
+// Leave a working directory that came with the link, or from the job being edited.
+if (!('keepCwd' in document.body.dataset)) fillPresetCwd();

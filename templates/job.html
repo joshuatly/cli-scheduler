@@ -85,6 +85,7 @@
                     Queued: {{ job.created_at | duration(job.start_time) }}
                     {% endif %}
                 </small>
+                {% if job.no_time_limit %}<small class="text-secondary">No time limit</small>{% endif %}
             </div>
         </div>
         <div>

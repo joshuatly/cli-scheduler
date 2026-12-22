@@ -5,11 +5,10 @@ API. Form POSTs stay server-rendered so non-JS clients and the existing test
 suite keep working.
 """
 import os
-import uuid
-from datetime import datetime
 
-from backend import job_list
-from backend.command import UnsafeInputError, render_command
+from backend import job_list, jobs
+from backend.command import UnsafeInputError
+from backend.config_loader import time_limit_minutes
 from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
 
@@ -43,6 +42,7 @@ def submit():
         presets=cfg["presets"],
         default_values=_prefill_values(ctx),
         default_cwd=os.path.expanduser("~"),
+        time_limit=time_limit_minutes(cfg),
     )
 
 
@@ -76,7 +76,7 @@ def add_preset():
     return redirect(url_for("views.presets_list"))
 
 
-@bp.route("/presets/edit/<name>", methods=["GET"])
+@bp.route("/presets/edit/<path:name>", methods=["GET"])
 def edit_preset_form(name):
     preset = next((p for p in _ctx().load_config()["presets"] if p["name"] == name), None)
     if not preset:
@@ -133,19 +133,13 @@ def job_details(job_id):
     if not job:
         return "Job not found", 404
 
-    log_content = ""
-    log_path = os.path.join(ctx.logs_dir, job["log_file"])
-    if os.path.exists(log_path):
-        with open(log_path, "r") as f:
-            log_content = f.read()
-
     # Carried over from the dashboard filter so prev/next walks the same list.
     status = request.args.get("status") or None
     prev_id, next_id = job_list.neighbours(ctx.storage, job_id, status)
     return render_template(
         "job.html",
         job=job,
-        log_content=log_content,
+        log_content=jobs.read_log(ctx, job),
         prev_id=prev_id,
         next_id=next_id,
         nav_status=status,
@@ -159,37 +153,32 @@ def rerun_job(job_id):
     if not original:
         return "Job not found", 404
 
-    new_job = _clone_for_rerun(original)
-    ctx.storage.add_job(new_job)
-    ctx.runner.submit(new_job["id"])
+    jobs.rerun(ctx, original)
     return redirect(url_for("views.index"))
 
 
 @bp.route("/job/<job_id>/cancel", methods=["POST"])
 def cancel_job(job_id):
     ctx = _ctx()
-    job = ctx.storage.get_job(job_id)
-    if not job:
+    if not ctx.storage.get_job(job_id):
         return "Job not found", 404
 
-    status = job.get("status")
-    if status in ("finished", "failed", "cancelled"):
+    if not ctx.runner.cancel_job(job_id):
         return "Job already finished", 400
-
-    ctx.storage.update_job(
-        job_id, {"status": "cancelled", "end_time": datetime.now().isoformat()}
-    )
-    if status == "running":
-        ctx.runner.cancel(job_id)
     return redirect(url_for("views.job_details", job_id=job_id))
 
 
 # --- Helpers ---
 
+def _is_set(values, name):
+    """Whether a checkbox was ticked, or its value given in a link."""
+    return values.get(name, "").lower() in ("1", "true", "on")
+
+
 def _handle_submit_post(cfg, ctx):
     preset_name = request.form.get("preset")
     raw_urls = request.form.get("urls") or ""
-    cwd = request.form.get("cwd", os.path.expanduser("~"))
+    cwd = request.form.get("cwd") or os.path.expanduser("~")
 
     if preset_name == "custom":
         preset_cmd = request.form.get("custom_command")
@@ -206,35 +195,34 @@ def _handle_submit_post(cfg, ctx):
     if not urls and "{url}" not in preset_cmd:
         urls = [""]
 
-    return _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd)
+    return _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd, _is_set(request.form, "no_time_limit"))
 
 
 def _handle_autoqueue(cfg, ctx):
     preset_name = request.args.get("preset")
-    cwd = request.args.get("cwd", os.path.expanduser("~"))
     raw_urls = request.args.get("urls", "")
 
-    preset_cmd = next(
-        (p["command"] for p in cfg["presets"] if p["name"] == preset_name), None
-    )
-    if not preset_cmd:
+    preset = next((p for p in cfg["presets"] if p["name"] == preset_name), None)
+    if not preset or not preset["command"]:
         return "Invalid Preset", 400
+    preset_cmd = preset["command"]
+    cwd = request.args.get("cwd") or preset.get("cwd") or os.path.expanduser("~")
 
     urls = [line.strip() for line in raw_urls.splitlines() if line.strip()]
     if not urls and "{url}" not in preset_cmd:
         urls = [""]
 
-    return _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd)
+    return _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd, _is_set(request.args, "no_time_limit"))
 
 
-def _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd):
+def _queue_jobs(ctx, preset_name, preset_cmd, urls, cwd, no_time_limit):
+    if not urls:
+        return "Nothing queued: the command needs at least one line of input for {url}", 400
     try:
-        jobs = [_build_job(preset_name, preset_cmd, url, cwd) for url in urls]
+        new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd, no_time_limit)
     except UnsafeInputError as e:
         return str(e), 400
-    for job in jobs:
-        ctx.storage.add_job(job)
-        ctx.runner.submit(job["id"])
+    jobs.queue_jobs(ctx, new_jobs)
     return redirect(url_for("views.index"))
 
 
@@ -242,8 +230,10 @@ def _prefill_values(ctx):
     default_values = {
         "preset": "",
         "cwd": os.path.expanduser("~"),
+        "keep_cwd": False,  # if set, the page doesn't replace cwd with the preset's
         "urls": "",
         "custom_command": "",
+        "no_time_limit": False,
     }
 
     job_id = request.args.get("retry_job_id")
@@ -255,43 +245,15 @@ def _prefill_values(ctx):
                 default_values["custom_command"] = job.get("command")
             else:
                 default_values["preset"] = job.get("preset", "")
-            default_values["cwd"] = job.get("cwd", os.path.expanduser("~"))
+            if job.get("cwd"):
+                default_values.update(cwd=job["cwd"], keep_cwd=True)
             default_values["urls"] = job.get("input_arg", "")
+            default_values["no_time_limit"] = bool(job.get("no_time_limit"))
         return default_values
 
     default_values["preset"] = request.args.get("preset", "")
-    default_values["cwd"] = request.args.get("cwd", os.path.expanduser("~"))
+    if request.args.get("cwd"):
+        default_values.update(cwd=request.args["cwd"], keep_cwd=True)
     default_values["urls"] = request.args.get("urls", "")
+    default_values["no_time_limit"] = _is_set(request.args, "no_time_limit")
     return default_values
-
-
-def _build_job(preset_name, preset_cmd, url, cwd):
-    job_id = str(uuid.uuid4())
-    command = render_command(preset_cmd, url)
-    return {
-        "id": job_id,
-        "command": command,
-        "preset": preset_name if preset_name != "custom" else "Custom Command",
-        "input_arg": url,
-        "status": "queued",
-        "created_at": datetime.now().isoformat(),
-        "cwd": cwd,
-        "log_file": f"{job_id}.log",
-    }
-
-
-def _clone_for_rerun(original):
-    new_id = str(uuid.uuid4())
-    clone = original.copy()
-    clone.update(
-        {
-            "id": new_id,
-            "status": "queued",
-            "created_at": datetime.now().isoformat(),
-            "start_time": None,
-            "end_time": None,
-            "exit_code": None,
-            "log_file": f"{new_id}.log",
-        }
-    )
-    return clone

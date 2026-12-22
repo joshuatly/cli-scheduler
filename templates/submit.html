@@ -2,7 +2,7 @@
 
 {% block title %}New Job - CLI Scheduler{% endblock %}
 
-{% block body_attrs %} data-default-cwd="{{ default_cwd }}"{% endblock %}
+{% block body_attrs %} data-default-cwd="{{ default_cwd }}"{% if default_values.keep_cwd %} data-keep-cwd{% endif %}{% endblock %}
 
 {% block content %}
 <div class="card" style="max-width: 800px; margin: 0 auto;">
@@ -45,6 +45,16 @@
                 Each line will create a separate job. Optional if your command doesn't use <code>{url}</code>.
             </small>
         </div>
+
+        {% if time_limit %}
+        <div class="form-group">
+            <label class="checkbox">
+                <input type="checkbox" name="no_time_limit" value="1" {% if default_values.no_time_limit %}checked{% endif %}>
+                No time limit
+            </label>
+            <small class="hint">Otherwise each job is stopped after {{ '%g' % time_limit }} min.</small>
+        </div>
+        {% endif %}
 
         <div class="actions" style="justify-content: flex-end;">
             <a href="{{ url_for('views.index') }}" class="btn btn-ghost">Cancel</a>

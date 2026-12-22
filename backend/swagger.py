@@ -27,6 +27,7 @@ SWAGGER_TEMPLATE = {
                 "exit_code": {"type": "integer"},
                 "cwd": {"type": "string"},
                 "log_file": {"type": "string"},
+                "no_time_limit": {"type": "boolean"},
             },
         },
         "Preset": {

@@ -4,11 +4,9 @@ All state-changing endpoints return JSON so the frontend can update in place
 without full page reloads.
 """
 import os
-import uuid
-from datetime import datetime
 
-from backend import job_list
-from backend.command import UnsafeInputError, render_command
+from backend import job_list, jobs
+from backend.command import UnsafeInputError
 from flask import Blueprint, current_app, jsonify, request
 
 
@@ -18,6 +16,12 @@ bp = Blueprint("api", __name__, url_prefix="/api")
 def _ctx():
     """Grab runtime objects attached to the Flask app at startup."""
     return current_app.extensions["cli_scheduler"]
+
+
+def _json_object():
+    """The request's JSON object, or {} if the body is missing or something else."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
 
 
 # --- Jobs ---
@@ -55,18 +59,18 @@ def list_jobs():
             total_pages: {type: integer}
     """
     ctx = _ctx()
-    page = request.args.get("page", 1, type=int)
-    per_page = request.args.get("per_page", 20, type=int)
+    page = max(1, request.args.get("page", 1, type=int))
+    per_page = max(1, request.args.get("per_page", 20, type=int))
     status_filter = request.args.get("status")
 
-    jobs = job_list.list_jobs(ctx.storage, status_filter)
+    matching = job_list.list_jobs(ctx.storage, status_filter)
 
-    total = len(jobs)
+    total = len(matching)
     total_pages = max(1, (total + per_page - 1) // per_page)
     start = (page - 1) * per_page
     return jsonify(
         {
-            "jobs": jobs[start : start + per_page],
+            "jobs": matching[start : start + per_page],
             "page": page,
             "per_page": per_page,
             "total": total,
@@ -93,6 +97,10 @@ def submit_jobs():
               type: array
               items: {type: string}
             cwd: {type: string}
+            no_time_limit:
+              type: boolean
+              default: false
+              description: Let the jobs run longer than job_time_limit_minutes in config.json
     responses:
       201:
         description: Jobs created
@@ -107,12 +115,19 @@ def submit_jobs():
         schema: {$ref: '#/definitions/Error'}
     """
     ctx = _ctx()
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     preset_name = data.get("preset")
-    urls = data.get("urls", [])
+    urls = data.get("urls") or []
+    no_time_limit = data.get("no_time_limit")
+    if no_time_limit is None:
+        no_time_limit = False
 
     if not preset_name:
         return jsonify({"error": "Missing 'preset' field"}), 400
+    if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
+        return jsonify({"error": "'urls' must be a list of strings"}), 400
+    if not isinstance(no_time_limit, bool):
+        return jsonify({"error": "'no_time_limit' must be true or false"}), 400
 
     cfg = ctx.load_config()
     matched = next((p for p in cfg["presets"] if p["name"] == preset_name), None)
@@ -128,12 +143,10 @@ def submit_jobs():
         return jsonify({"error": "No URLs provided for a preset that requires {url}"}), 400
 
     try:
-        new_jobs = [_build_job(preset_name, preset_cmd, url, cwd) for url in urls]
+        new_jobs = jobs.build_jobs(preset_name, preset_cmd, urls, cwd, no_time_limit)
     except UnsafeInputError as e:
         return jsonify({"error": str(e)}), 400
-    for job in new_jobs:
-        ctx.storage.add_job(job)
-        ctx.runner.submit(job["id"])
+    jobs.queue_jobs(ctx, new_jobs)
     return jsonify({"jobs": new_jobs}), 201
 
 
@@ -178,18 +191,13 @@ def cancel_job(job_id):
         schema: {$ref: '#/definitions/Error'}
     """
     ctx = _ctx()
-    job = ctx.storage.get_job(job_id)
-    if not job:
+    if not ctx.storage.get_job(job_id):
         return jsonify({"error": "Job not found"}), 404
 
-    status = job.get("status")
-    if status in ("finished", "failed", "cancelled"):
+    job = ctx.runner.cancel_job(job_id)
+    if not job:
         return jsonify({"error": "Job already finished"}), 400
-
-    ctx.storage.update_job(job_id, {"status": "cancelled", "end_time": datetime.now().isoformat()})
-    if status == "running":
-        ctx.runner.cancel(job_id)
-    return jsonify(ctx.storage.get_job(job_id))
+    return jsonify(job)
 
 
 @bp.route("/jobs/<job_id>/rerun", methods=["POST"])
@@ -212,10 +220,7 @@ def rerun_job(job_id):
     if not original:
         return jsonify({"error": "Job not found"}), 404
 
-    new_job = _clone_for_rerun(original)
-    ctx.storage.add_job(new_job)
-    ctx.runner.submit(new_job["id"])
-    return jsonify(new_job), 201
+    return jsonify(jobs.rerun(ctx, original)), 201
 
 
 @bp.route("/jobs/<job_id>/log", methods=["GET"])
@@ -241,11 +246,7 @@ def job_log(job_id):
     if not job:
         return jsonify({"error": "Job not found"}), 404
 
-    log_path = os.path.join(ctx.logs_dir, job["log_file"])
-    if os.path.exists(log_path):
-        with open(log_path, "r") as f:
-            return jsonify({"content": f.read()})
-    return jsonify({"content": ""})
+    return jsonify({"content": jobs.read_log(ctx, job)})
 
 
 # --- Presets ---
@@ -294,7 +295,7 @@ def create_preset():
         schema: {$ref: '#/definitions/Error'}
     """
     ctx = _ctx()
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     name = (data.get("name") or "").strip()
     command = (data.get("command") or "").strip()
     if not name or not command:
@@ -315,7 +316,7 @@ def create_preset():
     return jsonify(preset), 201
 
 
-@bp.route("/presets/<name>", methods=["PUT"])
+@bp.route("/presets/<path:name>", methods=["PUT"])
 def update_preset(name):
     """Update a preset.
     ---
@@ -344,7 +345,7 @@ def update_preset(name):
         schema: {$ref: '#/definitions/Error'}
     """
     ctx = _ctx()
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     cfg = ctx.load_config()
     preset = next((p for p in cfg["presets"] if p["name"] == name), None)
     if not preset:
@@ -363,7 +364,7 @@ def update_preset(name):
     return jsonify(preset)
 
 
-@bp.route("/presets/<name>", methods=["DELETE"])
+@bp.route("/presets/<path:name>", methods=["DELETE"])
 def delete_preset(name):
     """Delete a preset.
     ---
@@ -456,37 +457,3 @@ def get_stats():
 @bp.route("/job/<job_id>/log", methods=["GET"])
 def legacy_job_log(job_id):
     return job_log(job_id)
-
-
-# --- Helpers ---
-
-def _build_job(preset_name, preset_cmd, url, cwd):
-    job_id = str(uuid.uuid4())
-    command = render_command(preset_cmd, url)
-    return {
-        "id": job_id,
-        "command": command,
-        "preset": preset_name if preset_name != "custom" else "Custom Command",
-        "input_arg": url,
-        "status": "queued",
-        "created_at": datetime.now().isoformat(),
-        "cwd": cwd,
-        "log_file": f"{job_id}.log",
-    }
-
-
-def _clone_for_rerun(original):
-    new_id = str(uuid.uuid4())
-    clone = original.copy()
-    clone.update(
-        {
-            "id": new_id,
-            "status": "queued",
-            "created_at": datetime.now().isoformat(),
-            "start_time": None,
-            "end_time": None,
-            "exit_code": None,
-            "log_file": f"{new_id}.log",
-        }
-    )
-    return clone

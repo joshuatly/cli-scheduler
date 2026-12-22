@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+from stats import StatsTracker
 from storage import JsonJobStore
 from backend.worker import RetentionSweeper
 
@@ -166,3 +167,48 @@ def test_sweep_both_policies(env):
     assert "old_done" not in remaining_ids
     assert "recent0" in remaining_ids  # days_ago=0 is the newest
     assert len(remaining_ids) == 1
+
+
+# --- Problems during a sweep ---
+
+class _Stats(StatsTracker):
+    @property
+    def total(self):
+        return self.get_stats()["all_time"]["total"]
+
+
+@pytest.fixture
+def stats_env(env, tmp_path):
+    store, logs = env
+    sweeper = _sweeper(store, logs, {"retention_max_age_days": 30})
+    sweeper.ctx.stats = _Stats(str(tmp_path / "stats.json"))
+    store.add_job(_make_job("old", "finished", days_ago=40))
+    return store, logs, sweeper
+
+
+def test_log_that_cannot_be_removed_does_not_block_the_sweep(stats_env):
+    store, logs, sweeper = stats_env
+    os.mkdir(os.path.join(logs, "old.log"))  # os.remove fails, like a file open on Windows
+
+    sweeper._sweep()
+
+    assert store.get_job("old") is None
+    assert sweeper.ctx.stats.total == 1
+
+
+def test_failed_deletion_does_not_count_jobs_twice(stats_env, monkeypatch):
+    store, _, sweeper = stats_env
+
+    def locked(ids):
+        raise OSError("database is locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(store, "delete_jobs", locked)
+        for _ in range(2):
+            with pytest.raises(OSError):
+                sweeper._sweep()
+    sweeper._sweep()
+
+    assert store.get_job("old") is None
+    assert sweeper.ctx.stats.total == 1
+    assert sweeper.ctx.stats.get_stats()["processed_ids"] == []

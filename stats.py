@@ -1,13 +1,14 @@
 """Job statistics tracker.
 
 Persists aggregate stats to a JSON file so history survives retention sweeps.
-Call record_job() when a job finishes, record_sweep() before jobs are deleted,
-and rebuild_from_jobs() on startup to catch any untracked historical jobs.
+Call record_job() when a job finishes, record_sweep() when jobs are deleted, and
+rebuild_from_jobs() on startup and before a sweep to catch any untracked jobs.
 """
-import json
 import os
 import threading
 from datetime import datetime
+
+import jsonfile
 
 QUEUE_THRESHOLD_SECS = 10  # queue waits shorter than this are treated as "no queue"
 
@@ -122,21 +123,24 @@ class StatsTracker:
     def __init__(self, stats_file):
         self.stats_file = stats_file
         self.lock = threading.Lock()
+        self._damaged = False  # the last load could not read the file
 
     # --- Internal helpers (caller must hold self.lock) ---
 
     def _load(self):
+        self._damaged = False
         if not os.path.exists(self.stats_file):
             return _empty_stats()
         try:
-            with open(self.stats_file, "r") as f:
-                return _ensure_defaults(json.load(f))
+            return _ensure_defaults(jsonfile.read(self.stats_file, dict))
         except Exception:
+            self._damaged = True
             return _empty_stats()
 
     def _save(self, data):
-        with open(self.stats_file, "w") as f:
-            json.dump(data, f, indent=2)
+        if self._damaged:
+            jsonfile.keep_copy_of_damaged(self.stats_file)
+        jsonfile.write(self.stats_file, data, indent=2)
 
     def _apply_job(self, data, job):
         """Incorporate one job into data in-place. Caller holds lock."""
@@ -231,7 +235,7 @@ class StatsTracker:
             self._save(data)
 
     def record_sweep(self, jobs):
-        """Record stats for jobs about to be deleted. Must be called before deletion."""
+        """Forget the ids of deleted jobs, first counting any that weren't tracked yet."""
         with self.lock:
             data = self._load()
             processed = set(data["processed_ids"])

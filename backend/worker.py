@@ -8,6 +8,10 @@ from datetime import datetime, timedelta
 
 import psutil
 
+from backend.config_loader import time_limit_minutes
+
+ACTIVE_STATUSES = ("queued", "running")
+
 
 class JobRunner:
     """Background worker that consumes a job queue and runs shell commands.
@@ -21,6 +25,9 @@ class JobRunner:
         self.job_queue = queue.Queue()
         self._process_lock = threading.Lock()
         self._running = {}  # job_id -> Popen
+        # Held while a status is checked and then changed, so that a cancel request
+        # and the worker can't overwrite each other's update.
+        self._status_lock = threading.Lock()
         self._thread = None
 
     def submit(self, job_id):
@@ -46,7 +53,24 @@ class JobRunner:
                     with open(log_path, "a") as f:
                         f.write("\n\n[System] Job interrupted by server restart.")
 
-    def cancel(self, job_id):
+    def cancel_job(self, job_id):
+        """Mark a queued or running job as cancelled and stop it if it has started.
+
+        Returns the updated job, or None if there was nothing left to cancel.
+        """
+        with self._status_lock:
+            job = self.ctx.storage.get_job(job_id)
+            if not job or job.get("status") not in ACTIVE_STATUSES:
+                return None
+            self.ctx.storage.update_job(
+                job_id, {"status": "cancelled", "end_time": datetime.now().isoformat()}
+            )
+        if job["status"] == "queued":
+            self._record_stats(job_id)  # the worker skips this job, so it won't
+        self._stop_process(job_id)
+        return self.ctx.storage.get_job(job_id)
+
+    def _stop_process(self, job_id):
         """Terminate a running job's process tree. Safe to call when not running."""
         with self._process_lock:
             process = self._running.get(job_id)
@@ -55,25 +79,34 @@ class JobRunner:
         try:
             parent = psutil.Process(process.pid)
             children = parent.children(recursive=True)
-            for child in children:
+            # The shell first: once its current command ends, it would start the next one.
+            for p in [parent] + children:
                 try:
-                    child.terminate()
+                    p.terminate()
                 except psutil.NoSuchProcess:
                     pass
-            try:
-                parent.terminate()
-            except psutil.NoSuchProcess:
-                pass
-            _, alive = psutil.wait_procs(children + [parent], timeout=3)
+            _, alive = psutil.wait_procs(children, timeout=3)
             for p in alive:
                 try:
                     p.kill()
                 except psutil.NoSuchProcess:
                     pass
+            # Not via psutil: if it collects the shell's exit status before the
+            # worker does, Popen reports the cancelled job as exit code 0.
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
         except psutil.NoSuchProcess:
             pass
         except Exception as e:
             print(f"Error killing job {job_id}: {e}")
+
+    def _time_out(self, job_id, process, timed_out):
+        """Stop a job that reached the time limit. Runs in the job's timer thread."""
+        if process.poll() is None:
+            timed_out.set()
+            self._stop_process(job_id)
 
     def _update_status(self, job_id, status, exit_code=None):
         updates = {"status": status}
@@ -85,6 +118,19 @@ class JobRunner:
             updates["end_time"] = datetime.now().isoformat()
         self.ctx.storage.update_job(job_id, updates)
 
+    def _record_stats(self, job_id):
+        """Count a job that is over. A problem with the stats must not affect the job."""
+        try:
+            job = self.ctx.storage.get_job(job_id)
+            if job and self.ctx.stats:
+                self.ctx.stats.record_job(job)
+        except Exception as e:
+            print(f"Could not record stats for job {job_id}: {e}")
+
+    def _is_cancelled(self, job_id):
+        job = self.ctx.storage.get_job(job_id)
+        return bool(job) and job.get("status") == "cancelled"
+
     def _run(self):
         while True:
             try:
@@ -92,13 +138,13 @@ class JobRunner:
                 if job_id is None:
                     break
 
-                job = self.ctx.storage.get_job(job_id)
-                if not job or job["status"] not in ("queued", "running"):
-                    self.job_queue.task_done()
-                    continue
-
-                self._update_status(job_id, "running")
-                self._execute(job)
+                with self._status_lock:
+                    job = self.ctx.storage.get_job(job_id)
+                    active = job and job["status"] in ACTIVE_STATUSES
+                    if active:
+                        self._update_status(job_id, "running")
+                if active:
+                    self._execute(job)
                 self.job_queue.task_done()
             except Exception as e:
                 print(f"Worker thread error: {e}")
@@ -113,6 +159,10 @@ class JobRunner:
                 env.pop("VIRTUAL_ENV", None)
                 env.setdefault("HOSTNAME", platform.node())
 
+                limit = None
+                if not job.get("no_time_limit"):
+                    limit = time_limit_minutes(self.ctx.load_config())
+
                 process = subprocess.Popen(
                     job["command"],
                     shell=True,
@@ -123,26 +173,41 @@ class JobRunner:
                 )
                 with self._process_lock:
                     self._running[job_id] = process
+                if self._is_cancelled(job_id):
+                    # The request came before there was a process for it to stop.
+                    self._stop_process(job_id)
+
+                timed_out = threading.Event()
+                timer = None
+                if limit:
+                    timer = threading.Timer(
+                        min(limit * 60, threading.TIMEOUT_MAX),
+                        self._time_out, (job_id, process, timed_out),
+                    )
+                    timer.start()
 
                 process.wait()
+                if timer:
+                    timer.cancel()
 
                 final = "finished" if process.returncode == 0 else "failed"
-                current = self.ctx.storage.get_job(job_id)
-                if current and current.get("status") == "cancelled":
-                    final = "cancelled"
-                self._update_status(job_id, final, process.returncode)
-                if getattr(self.ctx, 'stats', None):
-                    finished_job = self.ctx.storage.get_job(job_id)
-                    if finished_job:
-                        self.ctx.stats.record_job(finished_job)
+                with self._status_lock:
+                    if self._is_cancelled(job_id):
+                        final = "cancelled"
+                    elif timed_out.is_set():
+                        final = "failed"
+                        log_file.write(
+                            f"\n\n[System] Stopped: the job reached the time limit of {limit:g} min. "
+                            'To let it finish, click Edit and tick "No time limit".'
+                        )
+                        log_file.flush()
+                    self._update_status(job_id, final, process.returncode)
+                self._record_stats(job_id)
         except Exception as e:
             with open(log_path, "a") as log_file:
                 log_file.write(f"\n\nSystem Error: {str(e)}\n")
             self._update_status(job_id, "failed", -1)
-            if getattr(self.ctx, 'stats', None):
-                failed_job = self.ctx.storage.get_job(job_id)
-                if failed_job:
-                    self.ctx.stats.record_job(failed_job)
+            self._record_stats(job_id)
         finally:
             with self._process_lock:
                 self._running.pop(job_id, None)
@@ -208,9 +273,12 @@ class RetentionSweeper:
 
         jobs_to_delete = [j for j in terminal if j["id"] in to_delete]
 
-        # Record stats before deletion so history survives the sweep.
-        if getattr(self.ctx, 'stats', None):
-            self.ctx.stats.record_sweep(jobs_to_delete)
+        # Count any untracked jobs before deletion so history survives the sweep, but
+        # forget their ids only afterwards: if deleting fails, the next sweep sees the
+        # same jobs again and must not count them twice.
+        stats = getattr(self.ctx, "stats", None)
+        if stats:
+            stats.rebuild_from_jobs(jobs_to_delete)
 
         for job in jobs_to_delete:
             if job.get("log_file"):
@@ -218,6 +286,10 @@ class RetentionSweeper:
                     os.remove(os.path.join(self.ctx.logs_dir, job["log_file"]))
                 except FileNotFoundError:
                     pass
+                except OSError as e:
+                    print(f"Retention sweep: could not remove log: {e}")
 
         self.ctx.storage.delete_jobs(list(to_delete))
+        if stats:
+            stats.record_sweep(jobs_to_delete)
         print(f"Retention sweep: deleted {len(to_delete)} jobs")

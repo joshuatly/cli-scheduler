@@ -1,9 +1,10 @@
 import os
-import json
 import sqlite3
 import threading
 from abc import ABC, abstractmethod
 from typing import List, Optional, Dict, Any
+
+import jsonfile
 
 class JobStore(ABC):
     @abstractmethod
@@ -15,8 +16,11 @@ class JobStore(ABC):
         pass
 
     @abstractmethod
+    def add_jobs(self, jobs: List[Dict[str, Any]]):
+        """Store several jobs in one write."""
+
     def add_job(self, job: Dict[str, Any]):
-        pass
+        self.add_jobs([job])
 
     @abstractmethod
     def update_job(self, job_id: str, updates: Dict[str, Any]):
@@ -29,87 +33,55 @@ class JobStore(ABC):
 class JsonJobStore(JobStore):
     def __init__(self, file_path: str):
         self.file_path = file_path
-        self.lock = threading.Lock()
-        
-    def _load(self) -> List[Dict[str, Any]]:
-        with self.lock:
-            if not os.path.exists(self.file_path):
-                return []
-            try:
-                with open(self.file_path, 'r') as f:
-                    return json.load(f)
-            except:
-                return []
+        self.lock = threading.Lock()  # held for each whole read-modify-write
+
+    def _load(self) -> Optional[List[Dict[str, Any]]]:
+        """Return the stored jobs, or None if the file is damaged. Caller holds the lock."""
+        if not os.path.exists(self.file_path):
+            return []
+        try:
+            return jsonfile.read(self.file_path, list)
+        except (OSError, ValueError):
+            return None
 
     def _save(self, jobs: List[Dict[str, Any]]):
-        with self.lock:
-            with open(self.file_path, 'w') as f:
-                json.dump(jobs, f, indent=4)
+        jsonfile.write(self.file_path, jobs, indent=4)
 
     def get_all_jobs(self) -> List[Dict[str, Any]]:
-        return self._load()
+        with self.lock:
+            return self._load() or []
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
-        jobs = self._load()
-        for job in jobs:
+        for job in self.get_all_jobs():
             if job['id'] == job_id:
                 return job
         return None
 
-    def add_job(self, job: Dict[str, Any]):
-        # We need to lock the whole read-modify-write cycle
-        # But _load and _save have their own locks which might cause issues if we aren't careful
-        # Ideally we should expose a 'transaction' or just lock around the high level op
-        # Simpler: use the same lock object for everything
+    def add_jobs(self, jobs: List[Dict[str, Any]]):
         with self.lock:
-            if os.path.exists(self.file_path):
-                try:
-                    with open(self.file_path, 'r') as f:
-                        jobs = json.load(f)
-                except:
-                    jobs = []
-            else:
-                jobs = []
-            
-            jobs.append(job)
-            
-            with open(self.file_path, 'w') as f:
-                json.dump(jobs, f, indent=4)
+            stored = self._load()
+            if stored is None:
+                jsonfile.keep_copy_of_damaged(self.file_path)
+                stored = []
+            self._save(stored + jobs)
 
     def update_job(self, job_id: str, updates: Dict[str, Any]):
-         with self.lock:
-            if os.path.exists(self.file_path):
-                try:
-                    with open(self.file_path, 'r') as f:
-                        jobs = json.load(f)
-                except:
-                    return # Can't update if corrupt/missing
-            else:
-                return
-
+        with self.lock:
+            jobs = self._load() or []
             for job in jobs:
                 if job['id'] == job_id:
                     job.update(updates)
-                    break
-
-            with open(self.file_path, 'w') as f:
-                json.dump(jobs, f, indent=4)
+                    self._save(jobs)
+                    return
 
     def delete_jobs(self, job_ids: List[str]) -> None:
         if not job_ids:
             return
         id_set = set(job_ids)
         with self.lock:
-            if not os.path.exists(self.file_path):
-                return
-            try:
-                with open(self.file_path, 'r') as f:
-                    jobs = json.load(f)
-            except:
-                return
-            jobs = [j for j in jobs if j['id'] not in id_set]
-            with open(self.file_path, 'w') as f:
-                json.dump(jobs, f, indent=4)
+            jobs = self._load()
+            if jobs:
+                self._save([j for j in jobs if j['id'] not in id_set])
 
 class SqliteJobStore(JobStore):
     def __init__(self, db_path: str):
@@ -135,9 +107,13 @@ class SqliteJobStore(JobStore):
                     end_time TEXT,
                     exit_code INTEGER,
                     cwd TEXT,
-                    log_file TEXT
+                    log_file TEXT,
+                    no_time_limit INTEGER
                 )
             ''')
+            columns = [row[1] for row in conn.execute('PRAGMA table_info(jobs)')]
+            if 'no_time_limit' not in columns:  # a database from an older version
+                conn.execute('ALTER TABLE jobs ADD COLUMN no_time_limit INTEGER')
             conn.commit()
         finally:
             conn.close()
@@ -154,7 +130,8 @@ class SqliteJobStore(JobStore):
             "end_time": row[7],
             "exit_code": row[8],
             "cwd": row[9],
-            "log_file": row[10]
+            "log_file": row[10],
+            "no_time_limit": bool(row[11])
         }
 
     def get_all_jobs(self) -> List[Dict[str, Any]]:
@@ -177,13 +154,13 @@ class SqliteJobStore(JobStore):
         finally:
             conn.close()
 
-    def add_job(self, job: Dict[str, Any]):
+    def add_jobs(self, jobs: List[Dict[str, Any]]):
         conn = self._get_conn()
         try:
-            conn.execute('''
-                INSERT INTO jobs (id, command, preset, input_arg, status, created_at, start_time, end_time, exit_code, cwd, log_file)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (
+            conn.executemany('''
+                INSERT INTO jobs (id, command, preset, input_arg, status, created_at, start_time, end_time, exit_code, cwd, log_file, no_time_limit)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', [(
                 job['id'],
                 job['command'],
                 job.get('preset'),
@@ -194,8 +171,9 @@ class SqliteJobStore(JobStore):
                 job.get('end_time'),
                 job.get('exit_code'),
                 job.get('cwd'),
-                job.get('log_file')
-            ))
+                job.get('log_file'),
+                bool(job.get('no_time_limit'))
+            ) for job in jobs])
             conn.commit()
         finally:
             conn.close()
@@ -223,8 +201,7 @@ class SqliteJobStore(JobStore):
             return
         conn = self._get_conn()
         try:
-            placeholders = ','.join('?' * len(job_ids))
-            conn.execute(f'DELETE FROM jobs WHERE id IN ({placeholders})', job_ids)
+            conn.executemany('DELETE FROM jobs WHERE id = ?', [(i,) for i in job_ids])
             conn.commit()
         finally:
             conn.close()

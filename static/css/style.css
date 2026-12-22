@@ -167,6 +167,11 @@ a:hover {
     box-shadow: var(--shadow);
 }
 
+/* Also for elements with a display style of their own, such as buttons. */
+[hidden] {
+    display: none !important;
+}
+
 /* Forms */
 .form-group {
     margin-bottom: 1rem;
@@ -197,6 +202,17 @@ textarea {
     font-family: var(--mono);
     font-size: 0.875rem;
     resize: vertical;
+}
+
+label.checkbox {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0;
+}
+
+label.checkbox input {
+    width: auto;
 }
 
 input:focus,
