@@ -23,7 +23,7 @@ Each fix has a test that failed before it. The page scripts (4, and ages across 
 
 ## Decisions for you
 
-1. **Block requests from other websites. Recommended, most important.** Any web page opened on an allowed computer can run any command on the scheduler; I reproduced this. Reject changes whose `Origin` is another site, but allow the extension. I left it because it changes who may do what, and could affect a reverse proxy.
+1. **Block requests from other websites. Recommended, most important.** The scheduler accepts a form sent by any other website, so a page opened on an allowed computer could run any command. I confirmed this with a simulated request from another site, not in a browser. Reject changes whose `Origin` is another site, but allow the extension. I left it because it changes who may do what, and could affect a reverse proxy.
 2. **Turn off restart-on-code-change by default. Recommended if a service manager runs it.** A `git pull` during a job marks it failed while its command keeps running next to the following job. Updates would then need a manual restart.
 3. **Use the preset's working folder in autoqueue links. Recommended.** The JSON API does; autoqueue uses the home folder, as documented.
 4. **Stop one stuck command from blocking the queue. Recommended.** Commands can wait forever for keyboard input and there is no time limit. Start by giving them no input; add an optional limit later.
