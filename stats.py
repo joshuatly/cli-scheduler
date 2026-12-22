@@ -1,8 +1,8 @@
 """Job statistics tracker.
 
 Persists aggregate stats to a JSON file so history survives retention sweeps.
-Call record_job() when a job finishes, record_sweep() before jobs are deleted,
-and rebuild_from_jobs() on startup to catch any untracked historical jobs.
+Call record_job() when a job finishes, record_sweep() when jobs are deleted, and
+rebuild_from_jobs() on startup and before a sweep to catch any untracked jobs.
 """
 import os
 import threading
@@ -235,7 +235,7 @@ class StatsTracker:
             self._save(data)
 
     def record_sweep(self, jobs):
-        """Record stats for jobs about to be deleted. Must be called before deletion."""
+        """Forget the ids of deleted jobs, first counting any that weren't tracked yet."""
         with self.lock:
             data = self._load()
             processed = set(data["processed_ids"])

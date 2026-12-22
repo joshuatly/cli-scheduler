@@ -193,8 +193,7 @@ class SqliteJobStore(JobStore):
             return
         conn = self._get_conn()
         try:
-            placeholders = ','.join('?' * len(job_ids))
-            conn.execute(f'DELETE FROM jobs WHERE id IN ({placeholders})', job_ids)
+            conn.executemany('DELETE FROM jobs WHERE id = ?', [(i,) for i in job_ids])
             conn.commit()
         finally:
             conn.close()

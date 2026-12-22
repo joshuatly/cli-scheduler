@@ -181,3 +181,11 @@ def test_sqlite_delete_jobs(sqlite_store):
 def test_sqlite_delete_jobs_noop_on_empty(sqlite_store):
     sqlite_store.delete_jobs([])
     assert sqlite_store.get_all_jobs() == []
+
+
+def test_sqlite_delete_more_jobs_than_a_query_has_variables(sqlite_store):
+    """The first sweep of a long history can be large; SQLite caps "?" at 32766 or less."""
+    sqlite_store.add_job(create_job("keep"))
+    sqlite_store.add_job(create_job("39999"))
+    sqlite_store.delete_jobs([str(i) for i in range(40000)])
+    assert [j["id"] for j in sqlite_store.get_all_jobs()] == ["keep"]

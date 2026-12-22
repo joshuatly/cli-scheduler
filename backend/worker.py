@@ -63,6 +63,8 @@ class JobRunner:
             self.ctx.storage.update_job(
                 job_id, {"status": "cancelled", "end_time": datetime.now().isoformat()}
             )
+        if job["status"] == "queued":
+            self._record_stats(job_id)  # the worker skips this job, so it won't
         self._stop_process(job_id)
         return self.ctx.storage.get_job(job_id)
 
@@ -110,6 +112,15 @@ class JobRunner:
         elif status in ("finished", "failed"):
             updates["end_time"] = datetime.now().isoformat()
         self.ctx.storage.update_job(job_id, updates)
+
+    def _record_stats(self, job_id):
+        """Count a job that is over. A problem with the stats must not affect the job."""
+        try:
+            job = self.ctx.storage.get_job(job_id)
+            if job and self.ctx.stats:
+                self.ctx.stats.record_job(job)
+        except Exception as e:
+            print(f"Could not record stats for job {job_id}: {e}")
 
     def _is_cancelled(self, job_id):
         job = self.ctx.storage.get_job(job_id)
@@ -164,18 +175,12 @@ class JobRunner:
                     if self._is_cancelled(job_id):
                         final = "cancelled"
                     self._update_status(job_id, final, process.returncode)
-                if getattr(self.ctx, 'stats', None):
-                    finished_job = self.ctx.storage.get_job(job_id)
-                    if finished_job:
-                        self.ctx.stats.record_job(finished_job)
+                self._record_stats(job_id)
         except Exception as e:
             with open(log_path, "a") as log_file:
                 log_file.write(f"\n\nSystem Error: {str(e)}\n")
             self._update_status(job_id, "failed", -1)
-            if getattr(self.ctx, 'stats', None):
-                failed_job = self.ctx.storage.get_job(job_id)
-                if failed_job:
-                    self.ctx.stats.record_job(failed_job)
+            self._record_stats(job_id)
         finally:
             with self._process_lock:
                 self._running.pop(job_id, None)
@@ -241,9 +246,12 @@ class RetentionSweeper:
 
         jobs_to_delete = [j for j in terminal if j["id"] in to_delete]
 
-        # Record stats before deletion so history survives the sweep.
-        if getattr(self.ctx, 'stats', None):
-            self.ctx.stats.record_sweep(jobs_to_delete)
+        # Count any untracked jobs before deletion so history survives the sweep, but
+        # forget their ids only afterwards: if deleting fails, the next sweep sees the
+        # same jobs again and must not count them twice.
+        stats = getattr(self.ctx, "stats", None)
+        if stats:
+            stats.rebuild_from_jobs(jobs_to_delete)
 
         for job in jobs_to_delete:
             if job.get("log_file"):
@@ -251,6 +259,10 @@ class RetentionSweeper:
                     os.remove(os.path.join(self.ctx.logs_dir, job["log_file"]))
                 except FileNotFoundError:
                     pass
+                except OSError as e:
+                    print(f"Retention sweep: could not remove log: {e}")
 
         self.ctx.storage.delete_jobs(list(to_delete))
+        if stats:
+            stats.record_sweep(jobs_to_delete)
         print(f"Retention sweep: deleted {len(to_delete)} jobs")

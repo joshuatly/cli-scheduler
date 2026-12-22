@@ -179,3 +179,27 @@ def test_log_with_undecodable_output_is_shown(client, mock_env):
     assert client.get("/job/j").status_code == 200
     content = client.get("/api/jobs/j/log").get_json()["content"]
     assert content.startswith("before ") and content.endswith(" after\n")
+
+
+# --- Stats ---
+
+@posix_only
+def test_stats_problem_does_not_fail_the_job(client, mock_env, monkeypatch):
+    def broken(job):
+        raise OSError("stats.json is not writable")
+
+    monkeypatch.setattr(app._ctx.stats, "record_job", broken)
+    _add("j", command="echo fine")
+    app.runner.submit("j")
+    _wait("j", "finished", "failed")
+    _wait_until_idle()
+    job = app.STORAGE.get_job("j")
+    assert (job["status"], job["exit_code"]) == ("finished", 0)
+
+
+def test_job_cancelled_in_the_queue_is_counted(client, mock_env, monkeypatch):
+    recorded = []
+    monkeypatch.setattr(app._ctx.stats, "record_job", recorded.append)
+    _add("j")
+    client.post("/api/jobs/j/cancel")
+    assert [(j["id"], j["status"]) for j in recorded] == [("j", "cancelled")]
