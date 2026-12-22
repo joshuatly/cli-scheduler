@@ -17,16 +17,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, python: "3.12.11"}  # as in .python-version
-          - {os: windows-latest, python: "3.12.11"}
-          - {os: ubuntu-latest, python: "3.11"}  # the oldest supported version
+          - {os: ubuntu-latest, python: "3.12"}  # the oldest supported version
           - {os: ubuntu-latest, python: "3.14"}
+          - {os: windows-latest, python: "3.12"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      # uv also installs Python: actions/setup-python has no 3.12.11 for Windows.
+      # It also provides the Python version for the test.
       - name: Install uv
         run: pipx install uv
 
