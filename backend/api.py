@@ -7,6 +7,7 @@ import os
 import uuid
 from datetime import datetime
 
+from backend import job_list
 from backend.command import UnsafeInputError, render_command
 from flask import Blueprint, current_app, jsonify, request
 
@@ -58,10 +59,7 @@ def list_jobs():
     per_page = request.args.get("per_page", 20, type=int)
     status_filter = request.args.get("status")
 
-    jobs = ctx.storage.get_all_jobs()
-    jobs.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-    if status_filter:
-        jobs = [j for j in jobs if j.get("status") == status_filter]
+    jobs = job_list.list_jobs(ctx.storage, status_filter)
 
     total = len(jobs)
     total_pages = max(1, (total + per_page - 1) // per_page)

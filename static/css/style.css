@@ -440,6 +440,13 @@ pre.logs {
     color: var(--text-muted);
 }
 
+.job-nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+
 .pagination {
     margin-top: 1rem;
     display: flex;

@@ -4,6 +4,22 @@
 
 {% block content %}
 <div class="card" data-job-root data-job-id="{{ job.id }}" data-initial-status="{{ job.status }}">
+    <nav class="job-nav" aria-label="Job navigation">
+        {% if prev_id %}
+        <a class="btn btn-ghost" data-nav="prev" title="Newer job (←)"
+            href="{{ url_for('views.job_details', job_id=prev_id, status=nav_status) }}">&laquo; Prev</a>
+        {% else %}
+        <span class="btn btn-ghost" aria-disabled="true">&laquo; Prev</span>
+        {% endif %}
+        {% if nav_status %}<span class="text-secondary">{{ nav_status }} jobs</span>{% endif %}
+        {% if next_id %}
+        <a class="btn btn-ghost" data-nav="next" title="Older job (→)"
+            href="{{ url_for('views.job_details', job_id=next_id, status=nav_status) }}">Next &raquo;</a>
+        {% else %}
+        <span class="btn btn-ghost" aria-disabled="true">Next &raquo;</span>
+        {% endif %}
+    </nav>
+
     <div class="row-between" style="margin-bottom: 1rem;">
         <div>
             <h2 style="margin-top: 0;">{{ job.preset }}</h2>

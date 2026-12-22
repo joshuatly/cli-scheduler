@@ -3,6 +3,7 @@
 
 import { api } from './api.js';
 import { duration, escapeHtml, timeAgo } from './format.js';
+import { bindArrowKeys } from './shortcuts.js';
 import { toast } from './toast.js';
 
 const POLL_INTERVAL_MS = 3000;
@@ -59,7 +60,8 @@ function renderRow(job) {
     const inputArg = job.input_arg || '';
     const timeline = renderTimeline(job);
     const durations = renderDurations(job);
-    const jobUrl = `/job/${encodeURIComponent(job.id)}`;
+    const query = state.status ? `?status=${encodeURIComponent(state.status)}` : '';
+    const jobUrl = `/job/${encodeURIComponent(job.id)}${query}`;
 
     return `
         <tr data-job-id="${escapeHtml(job.id)}">
@@ -110,7 +112,7 @@ function renderPagination() {
     }
 
     const buttons = [];
-    buttons.push(pageButton(state.page - 1, '&laquo; Prev', state.page === 1));
+    buttons.push(pageButton(state.page - 1, '&laquo; Prev', state.page === 1, 'Previous page (←)'));
 
     for (const p of pageNumbers(state.page, state.totalPages)) {
         if (p === null) {
@@ -122,15 +124,15 @@ function renderPagination() {
         }
     }
 
-    buttons.push(pageButton(state.page + 1, 'Next &raquo;', state.page === state.totalPages));
+    buttons.push(pageButton(state.page + 1, 'Next &raquo;', state.page === state.totalPages, 'Next page (→)'));
     container.innerHTML = buttons.join('');
 }
 
-function pageButton(targetPage, label, disabled) {
+function pageButton(targetPage, label, disabled, title) {
     if (disabled) {
         return `<span class="btn" aria-disabled="true">${label}</span>`;
     }
-    return `<button type="button" class="btn" data-page="${targetPage}">${label}</button>`;
+    return `<button type="button" class="btn" data-page="${targetPage}" title="${title}">${label}</button>`;
 }
 
 function pageNumbers(current, total) {
@@ -170,13 +172,16 @@ function setLive(active) {
 
 async function fetchAndRender() {
     if (state.abort) state.abort.abort();
-    state.abort = new AbortController();
+    const controller = new AbortController();
+    state.abort = controller;
     try {
         const data = await api.listJobs({
             page: state.page,
             perPage: state.perPage,
             status: state.status,
         });
+        // A newer request took over (e.g. quick page flips); drop this one.
+        if (controller.signal.aborted) return;
         state.totalPages = data.total_pages;
         state.totalJobs = data.total;
         state.hasActive = data.jobs.some((j) => ACTIVE_STATUSES.has(j.status));
@@ -213,6 +218,14 @@ function schedule() {
     }, delay);
 }
 
+function goToPage(page) {
+    if (page < 1 || page > state.totalPages) return;
+    state.page = page;
+    writeStateToUrl();
+    fetchAndRender().then(schedule);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 function bindEvents() {
     $('#status-filter').addEventListener('change', (event) => {
         state.status = event.target.value;
@@ -225,11 +238,12 @@ function bindEvents() {
         const button = event.target.closest('[data-page]');
         if (!button) return;
         const targetPage = parseInt(button.dataset.page, 10);
-        if (!Number.isFinite(targetPage) || targetPage < 1) return;
-        state.page = targetPage;
-        writeStateToUrl();
-        fetchAndRender().then(schedule);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (Number.isFinite(targetPage)) goToPage(targetPage);
+    });
+
+    bindArrowKeys({
+        onLeft: () => goToPage(state.page - 1),
+        onRight: () => goToPage(state.page + 1),
     });
 
     $('#refresh-now').addEventListener('click', () => {

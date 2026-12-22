@@ -8,6 +8,7 @@ import os
 import uuid
 from datetime import datetime
 
+from backend import job_list
 from backend.command import UnsafeInputError, render_command
 from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
@@ -137,7 +138,18 @@ def job_details(job_id):
     if os.path.exists(log_path):
         with open(log_path, "r") as f:
             log_content = f.read()
-    return render_template("job.html", job=job, log_content=log_content)
+
+    # Carried over from the dashboard filter so prev/next walks the same list.
+    status = request.args.get("status") or None
+    prev_id, next_id = job_list.neighbours(ctx.storage, job_id, status)
+    return render_template(
+        "job.html",
+        job=job,
+        log_content=log_content,
+        prev_id=prev_id,
+        next_id=next_id,
+        nav_status=status,
+    )
 
 
 @bp.route("/rerun/<job_id>", methods=["POST"])

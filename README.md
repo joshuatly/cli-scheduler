@@ -68,6 +68,7 @@ The home page shows a list of all jobs.
 *   **Status**: Color-coded badges.
 *   **Logs**: Click "View" to see the full output of any job.
 *   **Auto-Refresh**: The dashboard updates every 5 seconds.
+*   **Keyboard**: `←` / `→` go to the previous / next page. On a job page they open the previous (newer) / next (older) job, staying within the status filter you opened it from.
 
 ### 2. Submit Jobs
 Click "New Job" or "Submit Job".
