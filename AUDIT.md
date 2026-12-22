@@ -9,7 +9,7 @@
 3. **History, stats and presets could be wiped.** After a crash during a write, or a typo in `config.json`, the next save replaced the whole file. Writes are now all-or-nothing and damaged files are kept as a copy. (`e14c0a8`)
 4. **Edit ran jobs in the wrong folder.** The New Job page replaced the job's folder, and `?cwd=`, with the default. (`76417b2`)
 5. **Deleting a preset with an apostrophe in its name didn't ask first.** (`a4000a7`)
-6. **Cancel could be ignored** while a job was starting, and about 1 in 4 cancelled jobs showed exit code 0. (`8c66c13`)
+6. **Cancel could be ignored** while a job was starting, and about 1 in 5 cancelled jobs showed exit code 0 (14 of 70 measured; the commit message says 1 in 4). (`8c66c13`)
 7. **Queueing 30 URLs with 3,000 past jobs:** 881 ms to 12 ms (JSON), 30 ms to 2.4 ms (SQLite). (`34fee65`)
 
 Each fix has a test that failed before it. The page scripts (4, and ages across time zones) were checked in Chromium.
